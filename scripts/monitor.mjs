@@ -48,13 +48,18 @@ function loadLocalEnv() {
 
 loadLocalEnv();
 
+function cleanSecret(val) {
+  const s = (val || '').trim();
+  return s.startsWith('REPLACE_WITH_') ? '' : s;
+}
+
 const STATE_FILE = path.resolve(process.cwd(), '.monitor-state.json');
-const NTFY_SERVER = (process.env.NTFY_SERVER || 'https://ntfy.sh').trim().replace(/\/+$/, '');
-const NTFY_TOPIC = (process.env.NTFY_TOPIC || '').trim();
-const NTFY_TOKEN = (process.env.NTFY_TOKEN || '').trim();
-const TOMTOM_API_KEY = (process.env.TOMTOM_API_KEY || '').trim();
-const GOOGLE_MAPS_API_KEY = (process.env.GOOGLE_MAPS_API_KEY || '').trim();
-const CUSTOM_RSS_FEEDS = (process.env.CUSTOM_RSS_FEEDS || '').trim();
+const NTFY_SERVER = (cleanSecret(process.env.NTFY_SERVER) || 'https://ntfy.sh').replace(/\/+$/, '');
+const NTFY_TOPIC = cleanSecret(process.env.NTFY_TOPIC);
+const NTFY_TOKEN = cleanSecret(process.env.NTFY_TOKEN);
+const TOMTOM_API_KEY = cleanSecret(process.env.TOMTOM_API_KEY);
+const GOOGLE_MAPS_API_KEY = cleanSecret(process.env.GOOGLE_MAPS_API_KEY);
+const CUSTOM_RSS_FEEDS = cleanSecret(process.env.CUSTOM_RSS_FEEDS);
 const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || 35);
 const ALERT_MAX_AGE_HOURS = Number(process.env.ALERT_MAX_AGE_HOURS || 12);
 const DRY_RUN = process.env.DRY_RUN === 'true';
