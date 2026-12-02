@@ -107,7 +107,7 @@ export function RepoPanel({
       name: 'GOOGLE_MAPS_API_KEY',
       required: 'Configured Secret',
       purpose:
-        'Enables 24/7 single-call batched Google Maps Routes API v2 traffic checks across all 9 corridors (18 directional legs).',
+        `Enables 24/7 single-call batched Google Maps Routes API v2 traffic checks across all ${FOCUS_CORRIDORS.length} corridors (${FOCUS_CORRIDORS.length * 2} directional legs).`,
     },
     {
       name: 'DELAY_THRESHOLD_PCT',
@@ -151,7 +151,7 @@ export function RepoPanel({
           <p className="mt-1 text-sm text-slate-600">
             Automated GitHub Actions workflow runs{' '}
             <code className="font-mono text-xs text-slate-800">scripts/monitor.mjs</code> every 15
-            minutes across all {FOCUS_CORRIDORS.length} corridors (18 directional legs) +{' '}
+            minutes across all {FOCUS_CORRIDORS.length} corridors ({FOCUS_CORRIDORS.length * 2} directional legs) +{' '}
             <code className="font-mono text-xs text-slate-800">@shaheryarhassan</code> X updates,
             sending separate per-route alerts to your ntfy topic.
           </p>
@@ -506,7 +506,7 @@ export function RepoPanel({
             Per-Route ntfy Dispatch
           </div>
           <div className="mt-2 font-mono text-xl font-semibold text-slate-900 tabular-nums">
-            18 Legs (9 Roads)
+            {FOCUS_CORRIDORS.length * 2} Legs ({FOCUS_CORRIDORS.length} Roads)
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
             Dispatches a separate <span className="font-mono">ntfy</span> notification for each

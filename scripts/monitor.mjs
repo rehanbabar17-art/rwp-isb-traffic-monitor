@@ -152,41 +152,41 @@ const CORRIDORS = [
     keywords: ['islamabad highway', 'islamabad expressway', 'faizabad', 'khanna pul', 'koral chowk', 'sohan', 't-chowk', 'zero point'],
   },
   {
-    id: '9th-avenue',
-    name: '9th Avenue',
-    city: 'Islamabad',
-    forwardLabel: 'IJP Road -> Sector F-8 / Jinnah Ave',
-    reverseLabel: 'Sector F-8 / Jinnah Ave -> IJP Road',
-    originCoords: { lat: 33.6534, lng: 73.0309 },
-    destinationCoords: { lat: 33.7042, lng: 73.0598 },
-    originAddress: '9th Avenue and IJP Road, Islamabad, Pakistan',
-    destinationAddress: '9th Avenue and Jinnah Avenue, Sector F-8, Islamabad, Pakistan',
-    alternate: '10th Avenue / Sector G-9-G-10 service roads or 7th Avenue',
-    keywords: ['9th avenue', 'ninth avenue', 'agha shahi avenue', 'ijp road', 'faqir aipee', 'peshawar mor'],
-  },
-  {
     id: 'murree-road',
-    name: 'Murree Road',
+    name: 'Murree Road (Rawalpindi)',
     city: 'Rawalpindi',
-    forwardLabel: 'Committee Chowk -> Faizabad',
-    reverseLabel: 'Faizabad -> Committee Chowk',
-    originCoords: { lat: 33.6063, lng: 73.0658 },
-    destinationCoords: { lat: 33.6621, lng: 73.0825 },
-    originAddress: 'Committee Chowk, Murree Road, Rawalpindi, Pakistan',
-    destinationAddress: 'Faizabad Interchange, Rawalpindi, Pakistan',
+    forwardLabel: 'Faizabad -> Committee Chowk',
+    reverseLabel: 'Committee Chowk -> Faizabad',
+    originCoords: { lat: 33.6632, lng: 73.0842 },
+    destinationCoords: { lat: 33.6063, lng: 73.0658 },
+    originAddress: 'Faizabad Interchange, Rawalpindi, Pakistan',
+    destinationAddress: 'Committee Chowk, Murree Road, Rawalpindi, Pakistan',
     alternate: 'Rawal Road, Saidpur Road, or IJP Road to bypass Chandni Chowk / Shamsabad',
     keywords: ['murree road', 'committee chowk', 'chandni chowk', 'shamsabad', '6th road', 'sixth road', 'liaquat bagh', 'marir chowk'],
+  },
+  {
+    id: 'murree-road-islamabad',
+    name: 'Murree Road (Faizabad – Rawal Dam)',
+    city: 'Islamabad',
+    forwardLabel: 'Faizabad -> Rawal Dam Chowk',
+    reverseLabel: 'Rawal Dam Chowk -> Faizabad',
+    originCoords: { lat: 33.6632, lng: 73.0842 },
+    destinationCoords: { lat: 33.6889, lng: 73.1135 },
+    originAddress: 'Faizabad Interchange, Murree Road, Islamabad, Pakistan',
+    destinationAddress: 'Rawal Dam Chowk, Murree Road, Islamabad, Pakistan',
+    alternate: 'Srinagar Highway -> 7th Avenue or Park Road / Garden Avenue bypass',
+    keywords: ['murree road', 'faizabad', 'rawal chowk', 'rawal dam', 'shakarparian', 'sports complex'],
   },
   {
     id: 'club-road',
     name: 'Club Road',
     city: 'Islamabad',
-    forwardLabel: 'Rawal Dam Chowk -> Serena / Kashmir Chowk',
-    reverseLabel: 'Serena / Kashmir Chowk -> Rawal Dam Chowk',
-    originCoords: { lat: 33.6889, lng: 73.1135 },
-    destinationCoords: { lat: 33.7115, lng: 73.1008 },
-    originAddress: 'Rawal Dam Chowk, Park Road, Islamabad, Pakistan',
-    destinationAddress: 'Serena Hotel, Club Road, Islamabad, Pakistan',
+    forwardLabel: 'Serena / Kashmir Chowk -> Rawal Dam Chowk',
+    reverseLabel: 'Rawal Dam Chowk -> Serena / Kashmir Chowk',
+    originCoords: { lat: 33.7112, lng: 73.0992 },
+    destinationCoords: { lat: 33.6889, lng: 73.1135 },
+    originAddress: 'Serena Hotel, Club Road, Islamabad, Pakistan',
+    destinationAddress: 'Rawal Dam Chowk, Park Road, Islamabad, Pakistan',
     alternate: 'Park Road -> Chak Shahzad link or 7th Avenue -> Margalla Road',
     keywords: ['club road', 'rawal dam chowk', 'kashmir chowk', 'sports complex', 'aabpara'],
   },
@@ -204,15 +204,28 @@ const CORRIDORS = [
     keywords: ['srinagar highway', 'kashmir highway', 'serena chowk', 'zero point', 'g-11', 'g-13', 'chungi 26', '26 number'],
   },
   {
+    id: '9th-avenue',
+    name: '9th Avenue',
+    city: 'Islamabad',
+    forwardLabel: 'Sector F-8 / Jinnah Ave -> IJP Road',
+    reverseLabel: 'IJP Road -> Sector F-8 / Jinnah Ave',
+    originCoords: { lat: 33.7042, lng: 73.0598 },
+    destinationCoords: { lat: 33.6534, lng: 73.0309 },
+    originAddress: '9th Avenue and Jinnah Avenue, Sector F-8, Islamabad, Pakistan',
+    destinationAddress: '9th Avenue and IJP Road, Islamabad, Pakistan',
+    alternate: '10th Avenue / Sector G-9-G-10 service roads or 7th Avenue',
+    keywords: ['9th avenue', 'ninth avenue', 'agha shahi avenue', 'ijp road', 'faqir aipee', 'peshawar mor'],
+  },
+  {
     id: 'jinnah-avenue',
     name: 'Jinnah Avenue',
     city: 'Islamabad',
-    forwardLabel: 'D-Chowk / Blue Area -> F-8 / F-10 Markaz',
-    reverseLabel: 'F-8 / F-10 Markaz -> D-Chowk / Blue Area',
-    originCoords: { lat: 33.7165, lng: 73.0688 },
-    destinationCoords: { lat: 33.7042, lng: 73.0598 },
-    originAddress: 'D-Chowk, Jinnah Avenue, Islamabad, Pakistan',
-    destinationAddress: 'F-10 Markaz, Jinnah Avenue, Islamabad, Pakistan',
+    forwardLabel: 'F-8 / F-10 Markaz -> D-Chowk / Blue Area',
+    reverseLabel: 'D-Chowk / Blue Area -> F-8 / F-10 Markaz',
+    originCoords: { lat: 33.7042, lng: 73.0598 },
+    destinationCoords: { lat: 33.7165, lng: 73.0688 },
+    originAddress: 'F-10 Markaz, Jinnah Avenue, Islamabad, Pakistan',
+    destinationAddress: 'D-Chowk, Jinnah Avenue, Islamabad, Pakistan',
     alternate: 'Margalla Road (parallel north) or Nazim-ud-Din Road / Ibn-e-Sina Road',
     keywords: ['jinnah avenue', 'blue area', 'd-chowk', 'd chowk', 'centaurus', 'red zone', 'express chowk', 'nadra chowk', 'constitution avenue'],
   },
@@ -250,10 +263,10 @@ function parseSeconds(str) {
  * 24/7 Free-Tier Google Maps Routes API v2 Single-Call Multi-Waypoint Batching:
  * - Google's `Routes: Compute Routes Pro` (`TRAFFIC_AWARE`) allows up to 25 intermediate waypoints
  *   in a SINGLE `computeRoutes` request and includes 5,000 FREE requests per month.
- * - By chaining all 9 bidirectional corridors (including Rawal Road Rawalpindi) into 1 single
- *   multi-waypoint request and omitting redundant 0-meter connector hops where adjacent corridors
- *   share an origin junction (Old Airport Road & Rawal Road share Chaklala / Rawal Rd Turn),
- *   all 9 corridors × 2 directions = 18 directional legs use 24 intermediate waypoints (<= 25 limit).
+ * - By chaining all 10 bidirectional corridors (including Rawal Road & Murree Road Faizabad–Rawal Dam
+ *   before Club Road) into 1 single multi-waypoint request and sharing adjacent hub junctions
+ *   (Chaklala, Faizabad, Serena, F-8/Jinnah Ave), all 10 corridors × 2 directions = 20 directional legs
+ *   fit inside 23 intermediate waypoints (<= 25 limit).
  * - Even running 24/7 every 15 minutes (peak AND off-peak, 96 runs/day):
  *     96 runs/day × 1 call/run × 30 days = 2,880 calls/month (only 57% of the 5,000/month free tier!).
  */
@@ -905,7 +918,7 @@ async function main() {
     `=== Twin Cities 24/7 Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
   );
   console.log(
-    `Sources active: Google Maps Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? `ON — 1 call/run across ${CORRIDORS.length} corridors (18 legs) = 2,880/mo < 5,000 free cap` : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON) | Active Alert Rule: ${ruleText} (separate per-route notifications)`
+    `Sources active: Google Maps Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? `ON — 1 call/run across ${CORRIDORS.length} corridors (${CORRIDORS.length * 2} legs) = 2,880/mo < 5,000 free cap` : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON) | Active Alert Rule: ${ruleText} (separate per-route notifications)`
   );
 
   const prev = loadState();

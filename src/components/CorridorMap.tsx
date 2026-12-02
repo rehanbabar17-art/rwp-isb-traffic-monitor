@@ -62,59 +62,6 @@ function TrafficLayerOverlay({ enabled }: { enabled: boolean }) {
   return null;
 }
 
-function CorridorPolylines({
-  telemetryById,
-  selectedCorridorId,
-  onSelectCorridor,
-}: {
-  telemetryById: Record<string, CorridorTelemetry>;
-  selectedCorridorId: string | null;
-  onSelectCorridor: (id: string) => void;
-}) {
-  const map = useMap();
-  const geometryLib = useMapsLibrary('geometry');
-  const mapsLib = useMapsLibrary('maps');
-
-  useEffect(() => {
-    if (!map || !geometryLib || !mapsLib) return;
-
-    const polylines: Array<InstanceType<typeof mapsLib.Polyline>> = [];
-
-    for (const corridor of FOCUS_CORRIDORS) {
-      const telemetry = telemetryById[corridor.id];
-      if (!telemetry?.encodedPolyline) continue;
-
-      const path = geometryLib.encoding.decodePath(telemetry.encodedPolyline);
-      const isSelected = corridor.id === selectedCorridorId;
-      const strokeColor = SEVERITY_COLORS[telemetry.status] || '#334155';
-
-      const polyline = new mapsLib.Polyline({
-        path,
-        geodesic: true,
-        strokeColor,
-        strokeOpacity: isSelected ? 0.95 : 0.72,
-        strokeWeight: isSelected ? 7 : 5,
-        zIndex: isSelected ? 20 : 10,
-        map,
-      });
-
-      polyline.addListener('click', () => {
-        onSelectCorridor(corridor.id);
-      });
-
-      polylines.push(polyline);
-    }
-
-    return () => {
-      for (const poly of polylines) {
-        poly.setMap(null);
-      }
-    };
-  }, [map, geometryLib, mapsLib, telemetryById, selectedCorridorId, onSelectCorridor]);
-
-  return null;
-}
-
 function CameraController({
   selectedCorridorId,
   telemetryById,
@@ -201,7 +148,7 @@ export function CorridorMap({
         <div className="flex items-center gap-3 text-xs text-slate-600">
           <span className="font-semibold text-slate-900">Rawalpindi – Islamabad Live Traffic Map</span>
           <span aria-hidden="true">·</span>
-          <span>8 Priority Corridors</span>
+          <span>{FOCUS_CORRIDORS.length} Priority Corridors</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -233,7 +180,7 @@ export function CorridorMap({
       </div>
 
       <div className="relative h-[540px] w-full lg:h-[600px]">
-        <APIProvider apiKey={apiKey} language="en" region="PK" libraries={['maps', 'marker', 'geometry']}>
+        <APIProvider apiKey={apiKey} language="en" region="PK" libraries={['maps', 'marker']}>
           <GoogleMap
             mapId="DEMO_MAP_ID"
             defaultCenter={TWIN_CITIES_CENTER}
@@ -245,14 +192,6 @@ export function CorridorMap({
             style={{ width: '100%', height: '100%' }}
           >
             <TrafficLayerOverlay enabled={showTrafficLayer} />
-            <CorridorPolylines
-              telemetryById={telemetryById}
-              selectedCorridorId={selectedCorridorId}
-              onSelectCorridor={(id) => {
-                onSelectCorridor(id);
-                setInfoCorridorId(id);
-              }}
-            />
             <CameraController
               selectedCorridorId={selectedCorridorId}
               telemetryById={telemetryById}
@@ -393,26 +332,26 @@ export function CorridorMap({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
         <div className="flex flex-wrap items-center gap-4">
-          <span className="font-medium text-slate-700">Route Status Legend:</span>
+          <span className="font-medium text-slate-700">Corridor Pin Legend:</span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2 w-4 rounded-xs bg-emerald-600" aria-hidden="true" />
-            Clear (&lt;15% delay)
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-600" aria-hidden="true" />
+            Clear
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2 w-4 rounded-xs bg-amber-600" aria-hidden="true" />
-            Moderate (15–39%)
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-600" aria-hidden="true" />
+            Moderate
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2 w-4 rounded-xs bg-orange-600" aria-hidden="true" />
-            Heavy (40–84%)
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-orange-600" aria-hidden="true" />
+            Heavy
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2 w-4 rounded-xs bg-red-600" aria-hidden="true" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />
             Blocked / VIP Alert
           </span>
         </div>
         <span className="font-mono text-[11px] text-slate-500">
-          Google Maps TrafficLayer + Routes API v2
+          Google Built-in TrafficLayer (roads) + Routes API v2
         </span>
       </div>
     </div>

@@ -33,7 +33,7 @@ import {
 type WorkspaceTab = 'map' | 'intel' | 'ntfy' | 'github';
 
 const TAB_META: Array<{ id: WorkspaceTab; label: string; breadcrumb: string }> = [
-  { id: 'map', label: 'Live Map & Corridors (9)', breadcrumb: 'Live Map & Corridors' },
+  { id: 'map', label: `Live Map & Corridors (${FOCUS_CORRIDORS.length})`, breadcrumb: 'Live Map & Corridors' },
   { id: 'intel', label: '@shaheryarhassan X Feed', breadcrumb: '@shaheryarhassan (#CAOTG) X Feed' },
   { id: 'ntfy', label: 'ntfy Commuter Alerts', breadcrumb: 'ntfy Commuter Alerts' },
   { id: 'github', label: 'GitHub Automation', breadcrumb: 'GitHub Actions Repo' },
