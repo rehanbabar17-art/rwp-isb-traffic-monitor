@@ -770,7 +770,6 @@ async function main() {
 
   const message = lines.join('\n');
   const hash = crypto.createHash('sha256').update(message).digest('hex');
-  const prev = loadState();
   const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000;
   const lastTime = prev.lastDispatchedAt ? Date.parse(prev.lastDispatchedAt) : 0;
 
