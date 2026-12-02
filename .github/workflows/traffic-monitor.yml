@@ -1,0 +1,57 @@
+name: Twin Cities Traffic Monitor
+
+on:
+  schedule:
+    # Runs every 15 minutes independently on GitHub Actions (zero AI Studio dependency)
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      send_test:
+        description: 'Send a live test notification to ntfy right now'
+        required: false
+        default: 'false'
+        type: boolean
+      dry_run:
+        description: 'Run scan and log alerts without publishing to ntfy'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  monitor-corridors:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Restore deduplication state cache
+        uses: actions/cache@v4
+        with:
+          path: .monitor-state.json
+          key: rwp-isb-monitor-state-${{ github.run_id }}
+          restore-keys: |
+            rwp-isb-monitor-state-
+
+      - name: Run standalone Rawalpindi-Islamabad traffic monitor
+        env:
+          # Reads your private topic from GitHub Repository Secret NTFY_TOPIC.
+          # Add GOOGLE_MAPS_API_KEY (Routes API) and/or TOMTOM_API_KEY in GitHub Secrets for live road delay checks.
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_SERVER: ${{ secrets.NTFY_SERVER || 'https://ntfy.sh' }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          CUSTOM_RSS_FEEDS: ${{ vars.CUSTOM_RSS_FEEDS }}
+          DELAY_THRESHOLD_PCT: ${{ vars.DELAY_THRESHOLD_PCT || '35' }}
+          ALERT_MAX_AGE_HOURS: ${{ vars.ALERT_MAX_AGE_HOURS || '12' }}
+          SEND_TEST: ${{ inputs.send_test || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: node scripts/monitor.mjs
