@@ -464,6 +464,8 @@ async function probeTomTomBidirectional() {
     } catch (err) {
       console.warn(`[TomTom Route] Error on ${corridor.name}:`, err.message);
     }
+    // Pace at ~3.5 req/sec to stay below TomTom Free Tier's 5 QPS burst rate limit
+    await new Promise((r) => setTimeout(r, 260));
   }
 
   return findings;
