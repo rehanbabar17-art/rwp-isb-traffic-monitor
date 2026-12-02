@@ -435,7 +435,12 @@ async function probeTomTomBidirectional() {
       try {
         const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point=${pt.lat},${pt.lng}&unit=KMPH&key=${encodeURIComponent(TOMTOM_API_KEY)}`;
         const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
-        if (!res.ok) continue;
+        if (!res.ok) {
+          const errBody = (await res.text()).slice(0, 160);
+          console.warn(`[TomTom Flow] ${corridor.name} (${pt.label}) HTTP ${res.status}: ${errBody}`);
+          if (res.status === 401 || res.status === 403 || res.status === 429) return findings;
+          continue;
+        }
         const data = await res.json();
         const seg = data?.flowSegmentData;
         if (!seg) continue;
@@ -518,6 +523,9 @@ function parseSeconds(str) {
  */
 function shouldRunGoogleRoutesInFreeTier() {
   if (FORCE_GOOGLE_PROBE) return { allowed: true, reason: 'FORCE_GOOGLE_PROBE=true' };
+  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
+    return { allowed: true, reason: 'Manual workflow_dispatch trigger' };
+  }
 
   const now = new Date();
   const pktMs = now.getTime() + 5 * 60 * 60 * 1000;
@@ -733,6 +741,11 @@ async function main() {
   ]);
 
   const liveTrafficFindings = [...tomtomFindings, ...googleFindings];
+
+  const prev = loadState();
+  if (!fs.existsSync(STATE_FILE)) {
+    saveState(prev);
+  }
 
   if (rssAlerts.length === 0 && liveTrafficFindings.length === 0) {
     console.log('No active roadblocks, VIP closures, or heavy delays detected in either direction.');
