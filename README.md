@@ -9,10 +9,10 @@
 1. **Live `@shaheryarhassan` (CAOTG) X/Twitter Tweet Forwarder (`x-tweet-fetcher` Methodology) + Open Pakistan RSS Feeds (Zero API Keys Required):**
    - Uses the [`ythx-101/x-tweet-fetcher`](https://github.com/ythx-101/x-tweet-fetcher) multi-backend architecture (Nitter / Browser Snapshot timeline discovery + FxTwitter API hydration `api.fxtwitter.com`) to fetch every new tweet from [`https://x.com/shaheryarhassan`](https://x.com/shaheryarhassan?lang=en) (#ChampAlertsOnTheGo / #CAOTG) without X login or paid X API keys, sending each new tweet straight to your `ntfy` topic with a one-tap link and 500-ID incremental cache deduplication.
    - Also queries open real-time Pakistan news & traffic advisory RSS feeds (Google News PK live queries for CAOTG / ITP / CTP / Twin Cities roadblocks & VIP plans, plus Dawn, Geo News, and Express Tribune RSS).
-2. **Optional Live Bidirectional Road Speed & Closure Telemetry (Pick Either or Both):**
-   - **TomTom Traffic API (Free 2,500 req/day developer key):** Add `TOMTOM_API_KEY` in GitHub Secrets for 24/7 every-15-min bidirectional carriageway speed drops, traffic jams, and road closures across all 8 roads (both directions) and the Rawalpindi–Islamabad bounding box (`1,632 calls/day`, well within the `2,500/day` free tier).
-   - **Google Cloud Routes API v2 (Free 5,000 req/month tier):** Add `GOOGLE_MAPS_API_KEY` in GitHub Secrets for bidirectional round-trip (`A → B → A` two-leg) `TRAFFIC_AWARE` travel-time probes across all 8 corridors. Automatically runs during Pakistan peak commute/VIP windows (`07:30–11:30 PKT` & `16:00–20:00 PKT` on 30-min slots = `128 calls/day ≈ 3,840 calls/month`, staying safely inside Google's `5,000/month` free tier).
-3. **Smart Deduplication & Instant Push Alerts:** Hashes active disruption signatures across runs via Actions Cache (`.monitor-state.json`) so commuters get alerted immediately when a roadblock, VIP movement, or heavy jam starts—without repeat spam.
+2. **Live Bidirectional Road Speed, Delay (`>5%`) & Congestion-Cleared Telemetry:**
+   - **TomTom Routing API v1 (Runs on EVERY 15-min run, 24/7):** Checks both carriageways (`Outbound A → B` and `Inbound B → A`) across all 8 corridors (`8 calls × 96 runs/day = 768 calls/day`, well within TomTom's `2,500/day` free tier).
+   - **Google Cloud Routes API v2 (Runs ONLY during Pakistan Peak Traffic Hours):** Checks both carriageways (`A → B → A` two-leg `TRAFFIC_AWARE`) on every 15-minute run during Pakistan Morning Peak (`07:30–10:00 PKT`) and Evening Peak (`16:30–19:00 PKT`) = `20 runs/day × 8 calls = 160 calls/day ≈ 4,800 calls/month`, staying safely inside Google's `5,000/month` free tier.
+3. **Congestion (`>5%` Delay) & Congestion-Cleared (`<=5%`) Push Alerts:** Tracks active congestion per corridor and direction in `.monitor-state.json` via Actions Cache. Sends an immediate `ntfy` alert whenever any journey expects **more than 5% delay**, and sends an automatic **`RWP/ISB Traffic Congestion Cleared`** `ntfy` alert as soon as that corridor returns to normal flow (`<=5%` delay).
 
 ## Monitored Focus Corridors
 
@@ -39,10 +39,10 @@ Configure under **Settings → Secrets and variables → Actions**:
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
 | `NTFY_TOPIC` | Secret | Required | Your private pseudorandom commuter alert topic |
-| `GOOGLE_MAPS_API_KEY` | Secret | Recommended | Direct Google Cloud API key with **Routes API** enabled for live traffic & closure checks across all 8 corridors |
-| `TOMTOM_API_KEY` | Secret | Optional (Free tier) | TomTom Traffic Flow & Incidents API key (2,500 free req/day) |
+| `GOOGLE_MAPS_API_KEY` | Secret | Recommended | Direct Google Cloud API key with **Routes API** enabled (runs automatically during Pakistan Peak Hours: `07:30–10:00` & `16:30–19:00 PKT`) |
+| `TOMTOM_API_KEY` | Secret | Recommended (Free tier) | TomTom Routing API key (runs on every 15-min run 24/7; 768 req/day vs 2,500 free req/day cap) |
 | `CUSTOM_RSS_FEEDS` | Variable | Optional | Comma-separated HTTPS RSS/Atom URLs (e.g., RSS bridges for CAOTG Facebook, `@ICT_Police`, `@ctprwp`) |
-| `DELAY_THRESHOLD_PCT` | Variable | Optional (default `35`) | Minimum speed drop / ETA delay % to trigger heavy-traffic alerts |
+| `DELAY_THRESHOLD_PCT` | Variable | Optional (default `5`) | Minimum expected journey delay % (`>5%`) to trigger congestion alerts and `<=5%` to trigger congestion-cleared alerts |
 | `ALERT_MAX_AGE_HOURS` | Variable | Optional (default `12`) | Maximum age in hours for news/social advisories |
 | `NTFY_SERVER` | Secret | Optional (default `https://ntfy.sh`) | Custom HTTPS ntfy server if self-hosted |
 | `NTFY_TOKEN` | Secret | Optional | Bearer token if publishing to a protected ntfy topic |

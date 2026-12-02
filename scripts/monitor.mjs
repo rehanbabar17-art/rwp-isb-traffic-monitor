@@ -66,7 +66,7 @@ const NTFY_TOKEN = cleanSecret(process.env.NTFY_TOKEN);
 const TOMTOM_API_KEY = cleanSecret(process.env.TOMTOM_API_KEY);
 const GOOGLE_MAPS_API_KEY = cleanSecret(process.env.GOOGLE_MAPS_API_KEY);
 const CUSTOM_RSS_FEEDS = cleanSecret(process.env.CUSTOM_RSS_FEEDS);
-const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || 35);
+const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || 5);
 const ALERT_MAX_AGE_HOURS = Number(process.env.ALERT_MAX_AGE_HOURS || 12);
 const DRY_RUN = process.env.DRY_RUN === 'true';
 const SEND_TEST = process.env.SEND_TEST === 'true';
@@ -411,15 +411,17 @@ async function scanOpenRssFeeds() {
 
 /**
  * TomTom Bidirectional Routing API v1 (`calculateRoute` with `traffic=true` & `computeTravelTimeFor=all`)
+ * Runs on EVERY 15-minute cycle (24/7):
  * Uses a single round-trip request (`Origin -> Destination -> Origin`) per corridor to inspect BOTH directions:
  *   - `routes[0].legs[0].summary`: Outbound A -> B (`travelTimeInSeconds` vs `noTrafficTravelTimeInSeconds`)
  *   - `routes[0].legs[1].summary`: Inbound B -> A (`travelTimeInSeconds` vs `noTrafficTravelTimeInSeconds`)
  * Consumes only 8 calls/run × 96 runs/day (every 15 mins 24/7) = 768 calls/day, well inside TomTom's 2,500/day free tier.
  */
 async function probeTomTomBidirectional() {
-  if (!TOMTOM_API_KEY) return [];
+  if (!TOMTOM_API_KEY) return { findings: [], legMetrics: {} };
 
   const findings = [];
+  const legMetrics = {};
 
   for (const corridor of CORRIDORS) {
     try {
@@ -431,7 +433,9 @@ async function probeTomTomBidirectional() {
       if (!res.ok) {
         const errBody = (await res.text()).slice(0, 160);
         console.warn(`[TomTom Route] ${corridor.name} HTTP ${res.status}: ${errBody}`);
-        if (res.status === 401 || res.status === 403 || res.status === 429) return findings;
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          return { findings, legMetrics };
+        }
         continue;
       }
       const data = await res.json();
@@ -439,17 +443,20 @@ async function probeTomTomBidirectional() {
       if (legs.length === 0) continue;
 
       const directions = [
-        { label: corridor.forwardLabel, leg: legs[0] },
-        { label: corridor.reverseLabel, leg: legs[1] },
+        { key: `${corridor.id}::forward`, label: corridor.forwardLabel, leg: legs[0] },
+        { key: `${corridor.id}::reverse`, label: corridor.reverseLabel, leg: legs[1] },
       ];
 
       for (const dir of directions) {
         const s = dir.leg?.summary;
         if (!s) continue;
         const liveSec = Number(s.travelTimeInSeconds || 0);
-        const baseSec = Number(s.noTrafficTravelTimeInSeconds || s.historicTrafficTravelTimeInSeconds || liveSec);
+        const baseSec = Number(
+          s.noTrafficTravelTimeInSeconds || s.historicTrafficTravelTimeInSeconds || liveSec
+        );
         const delaySec = Math.max(0, Number(s.trafficDelayInSeconds || liveSec - baseSec));
-        const delayPct = baseSec > 0 ? Math.max(0, Math.round(((liveSec - baseSec) / baseSec) * 100)) : 0;
+        const delayPct =
+          baseSec > 0 ? Math.max(0, Math.round(((liveSec - baseSec) / baseSec) * 100)) : 0;
         const liveMin = Math.max(1, Math.round(liveSec / 60));
         const baseMin = Math.max(1, Math.round(baseSec / 60));
 
@@ -457,12 +464,32 @@ async function probeTomTomBidirectional() {
           `[TomTom Route] ${corridor.name} [${dir.label}]: ${liveMin}m live vs ${baseMin}m free-flow (+${delayPct}%, delay=${delaySec}s)`
         );
 
-        if (delayPct >= DELAY_THRESHOLD_PCT) {
+        legMetrics[dir.key] = {
+          key: dir.key,
+          corridorId: corridor.id,
+          corridorName: corridor.name,
+          directionLabel: dir.label,
+          delayPct,
+          delaySec,
+          liveMin,
+          baseMin,
+          closed: false,
+          source: 'TomTom',
+          alternate: corridor.alternate,
+        };
+
+        if (delayPct > DELAY_THRESHOLD_PCT) {
           findings.push({
+            key: dir.key,
             corridor: `${corridor.name} (${dir.label})`,
-            urgent: delayPct >= 80,
-            severity: delayPct >= 80 ? 'SEVERE JAM / BLOCKED' : 'SLOW TRAFFIC',
-            detail: `${liveMin} min live vs ${baseMin} min normal (+${delayPct}% via TomTom). Alt: ${corridor.alternate}`,
+            urgent: delayPct >= 35,
+            severity:
+              delayPct >= 50
+                ? 'SEVERE CONGESTION'
+                : delayPct >= 20
+                  ? 'HEAVY TRAFFIC'
+                  : 'MODERATE DELAY',
+            detail: `${liveMin} min live vs ${baseMin} min normal (+${delayPct}% delay via TomTom). Alt: ${corridor.alternate}`,
           });
         }
       }
@@ -473,7 +500,7 @@ async function probeTomTomBidirectional() {
     await new Promise((r) => setTimeout(r, 260));
   }
 
-  return findings;
+  return { findings, legMetrics };
 }
 
 function parseSeconds(str) {
@@ -483,20 +510,17 @@ function parseSeconds(str) {
 }
 
 /**
- * Determines whether the current Pakistan time (PKT = UTC+5) is within the Free-Tier Budget Window
+ * Determines whether the current Pakistan time (PKT = UTC+5) is within Pakistan Peak Traffic Hours
  * for Google Maps Routes API:
- * - Morning Commute & VIP Protocol Window: 07:30 – 11:30 PKT
- * - Evening Rush & Protocol Window: 16:00 – 20:00 PKT
- * - Runs on the 30-minute mark (:00–:14 and :30–:44) = 16 runs/day.
- * - Each run makes 8 bidirectional round-trip probes (Origin -> Destination -> Origin, checking
- *   BOTH carriageways in 1 request via `legs[0]` and `legs[1]`).
- * - Total = 16 × 8 = 128 calls/day ≈ 3,840 calls/month (< 5,000 free monthly TRAFFIC_AWARE limit).
+ * - Morning School, Office & VIP Protocol Peak: 07:30 – 10:00 PKT (runs every 15 mins = 10 runs/day)
+ * - Evening Office Closing, School & Commercial Peak: 16:30 – 19:00 PKT (runs every 15 mins = 10 runs/day)
+ * - Total = 20 runs/day × 8 bidirectional round-trip calls = 160 calls/day ≈ 4,800 calls/month
+ *   (< 5,000 free monthly Google Routes TRAFFIC_AWARE limit).
+ * - Outside these Pakistan peak windows, only TomTom + @shaheryarhassan X + Open RSS run every 15 mins,
+ *   unless FORCE_GOOGLE_PROBE=true is explicitly passed.
  */
 function shouldRunGoogleRoutesInFreeTier() {
-  if (FORCE_GOOGLE_PROBE) return { allowed: true, reason: 'FORCE_GOOGLE_PROBE=true' };
-  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
-    return { allowed: true, reason: 'Manual workflow_dispatch trigger' };
-  }
+  if (FORCE_GOOGLE_PROBE) return { allowed: true, reason: 'FORCE_GOOGLE_PROBE=true override' };
 
   const now = new Date();
   const pktMs = now.getTime() + 5 * 60 * 60 * 1000;
@@ -504,25 +528,28 @@ function shouldRunGoogleRoutesInFreeTier() {
   const hour = pkt.getUTCHours();
   const min = pkt.getUTCMinutes();
   const timeDecimal = hour + min / 60;
+  const pktClock = `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')} PKT`;
 
-  const inMorningPeak = timeDecimal >= 7.5 && timeDecimal < 11.5;
-  const inEveningPeak = timeDecimal >= 16.0 && timeDecimal < 20.0;
-  const onHalfHourSlot = min < 15 || (min >= 30 && min < 45);
+  // Morning Peak: 07:30 to 10:00 PKT (10 fifteen-minute slots)
+  const inMorningPeak = timeDecimal >= 7.5 && timeDecimal < 10.0;
+  // Evening Peak: 16:30 to 19:00 PKT (10 fifteen-minute slots)
+  const inEveningPeak = timeDecimal >= 16.5 && timeDecimal < 19.0;
 
-  if ((inMorningPeak || inEveningPeak) && onHalfHourSlot) {
+  if (inMorningPeak || inEveningPeak) {
+    const windowName = inMorningPeak ? 'Morning Peak (07:30–10:00 PKT)' : 'Evening Peak (16:30–19:00 PKT)';
     return {
       allowed: true,
-      reason: `PKT ${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')} active commute slot`,
+      reason: `${pktClock} — active Pakistan ${windowName}`,
     };
   }
   return {
     allowed: false,
-    reason: `PKT ${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')} off-peak slot (conserving 5,000/mo free Google Routes cap; set FORCE_GOOGLE_PROBE=true to override)`,
+    reason: `${pktClock} — outside Pakistan peak hours (Google Routes runs 07:30–10:00 & 16:30–19:00 PKT every 15m; TomTom runs 24/7)`,
   };
 }
 
 /**
- * Bidirectional Google Maps Routes API v2 Probe
+ * Bidirectional Google Maps Routes API v2 Probe (Peak Hours Only)
  * Uses a single round-trip `computeRoutes` request per corridor:
  *   origin: Endpoint A
  *   intermediates: [Endpoint B (vehicleStopover: true)]
@@ -533,16 +560,18 @@ function shouldRunGoogleRoutesInFreeTier() {
  * And uses `routingPreference: 'TRAFFIC_AWARE'` (5,000 free calls/month tier).
  */
 async function probeGoogleRoutesBidirectional() {
-  if (!GOOGLE_MAPS_API_KEY) return [];
+  if (!GOOGLE_MAPS_API_KEY) return { findings: [], legMetrics: {} };
 
   const budgetCheck = shouldRunGoogleRoutesInFreeTier();
   if (!budgetCheck.allowed) {
     console.log(`[Google Routes] Skipping probe: ${budgetCheck.reason}`);
-    return [];
+    return { findings: [], legMetrics: {} };
   }
   console.log(`[Google Routes] Running bidirectional probe (${budgetCheck.reason})`);
 
   const findings = [];
+  const legMetrics = {};
+
   for (const corridor of CORRIDORS) {
     try {
       const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
@@ -600,7 +629,22 @@ async function probeGoogleRoutesBidirectional() {
       const route = data.routes?.[0];
       const legs = route?.legs || [];
       if (!route || legs.length === 0) {
+        const key = `${corridor.id}::forward`;
+        legMetrics[key] = {
+          key,
+          corridorId: corridor.id,
+          corridorName: corridor.name,
+          directionLabel: 'Both Directions',
+          delayPct: 100,
+          delaySec: 1800,
+          liveMin: 0,
+          baseMin: 0,
+          closed: true,
+          source: 'Google Routes',
+          alternate: corridor.alternate,
+        };
         findings.push({
+          key,
           corridor: `${corridor.name} (Both Directions)`,
           urgent: true,
           severity: 'POSSIBLE CLOSURE',
@@ -610,8 +654,8 @@ async function probeGoogleRoutesBidirectional() {
       }
 
       const directions = [
-        { label: corridor.forwardLabel, leg: legs[0] },
-        { label: corridor.reverseLabel, leg: legs[1] },
+        { key: `${corridor.id}::forward`, label: corridor.forwardLabel, leg: legs[0] },
+        { key: `${corridor.id}::reverse`, label: corridor.reverseLabel, leg: legs[1] },
       ];
 
       for (const dir of directions) {
@@ -628,12 +672,32 @@ async function probeGoogleRoutesBidirectional() {
             `[Google Routes] ${corridor.name} [${dir.label}]: ${liveMin}m live vs ${staticMin}m normal (+${delayPct}%)`
           );
 
-          if (delayPct >= DELAY_THRESHOLD_PCT) {
+          legMetrics[dir.key] = {
+            key: dir.key,
+            corridorId: corridor.id,
+            corridorName: corridor.name,
+            directionLabel: dir.label,
+            delayPct,
+            delaySec,
+            liveMin,
+            baseMin: staticMin,
+            closed: false,
+            source: 'Google Routes',
+            alternate: corridor.alternate,
+          };
+
+          if (delayPct > DELAY_THRESHOLD_PCT) {
             findings.push({
+              key: dir.key,
               corridor: `${corridor.name} (${dir.label})`,
-              urgent: delayPct >= 85,
-              severity: delayPct >= 85 ? 'SEVERE DELAY / BLOCKED' : 'HEAVY TRAFFIC',
-              detail: `${liveMin} min live (normal ${staticMin} min, +${delayPct}% delay). Alt: ${corridor.alternate}`,
+              urgent: delayPct >= 35,
+              severity:
+                delayPct >= 50
+                  ? 'SEVERE DELAY / BLOCKED'
+                  : delayPct >= 20
+                    ? 'HEAVY TRAFFIC'
+                    : 'MODERATE DELAY',
+              detail: `${liveMin} min live (normal ${staticMin} min, +${delayPct}% delay via Google). Alt: ${corridor.alternate}`,
             });
           }
         }
@@ -642,7 +706,7 @@ async function probeGoogleRoutesBidirectional() {
       console.warn(`[Google Routes] Error on ${corridor.name}:`, err.message);
     }
   }
-  return findings;
+  return { findings, legMetrics };
 }
 
 /**
@@ -934,12 +998,28 @@ async function processUserTweetsAndNotify(state, username = X_TARGET_USER) {
 function loadState() {
   try {
     if (fs.existsSync(STATE_FILE)) {
-      return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+      return {
+        lastHash: parsed.lastHash || '',
+        lastDispatchedAt: parsed.lastDispatchedAt || null,
+        seenTweetIds: Array.isArray(parsed.seenTweetIds) ? parsed.seenTweetIds : [],
+        lastTweetSyncAt: parsed.lastTweetSyncAt || null,
+        activeCongestions:
+          parsed.activeCongestions && typeof parsed.activeCongestions === 'object'
+            ? parsed.activeCongestions
+            : {},
+      };
     }
   } catch {
     // Ignore corrupt state
   }
-  return { lastHash: '', lastDispatchedAt: null, seenTweetIds: [], lastTweetSyncAt: null };
+  return {
+    lastHash: '',
+    lastDispatchedAt: null,
+    seenTweetIds: [],
+    lastTweetSyncAt: null,
+    activeCongestions: {},
+  };
 }
 
 function saveState(state) {
@@ -994,9 +1074,11 @@ async function publishNtfy({ title, message, priority = 4, tags = ['rotating_lig
 }
 
 async function main() {
-  console.log(`=== Twin Cities Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`);
   console.log(
-    `Providers active: x-tweet-fetcher @${X_TARGET_USER} (ON), Open RSS/News Feeds (ON), TomTom Bidirectional (${TOMTOM_API_KEY ? 'ON' : 'OFF'}), Google Routes Bidirectional (${GOOGLE_MAPS_API_KEY ? 'ON' : 'OFF'})`
+    `=== Twin Cities Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
+  );
+  console.log(
+    `Providers active: x-tweet-fetcher @${X_TARGET_USER} (ON), Open RSS/News Feeds (ON), TomTom 24/7 Bidirectional (${TOMTOM_API_KEY ? 'ON' : 'OFF'}), Google Routes Peak-Hours Bidirectional (${GOOGLE_MAPS_API_KEY ? 'ON' : 'OFF'}) | Delay Alert Threshold: >${DELAY_THRESHOLD_PCT}%`
   );
 
   const prev = loadState();
@@ -1007,34 +1089,142 @@ async function main() {
   if (SEND_TEST) {
     await publishNtfy({
       title: 'Twin Cities Traffic & @shaheryarhassan X Watch — Active',
-      message:
-        'Test alert from your standalone GitHub Actions monitor (checking @shaheryarhassan tweets via x-tweet-fetcher + both directions across all 8 Rawalpindi/Islamabad corridors).',
+      message: `Test alert from your standalone GitHub Actions monitor (checking @shaheryarhassan tweets + both directions across all 8 Rawalpindi/Islamabad corridors with >${DELAY_THRESHOLD_PCT}% delay & congestion-cleared alerts).`,
       priority: 3,
       tags: ['white_check_mark', 'car'],
     });
     return;
   }
 
-  const [tweetSentCount, rssAlerts, tomtomFindings, googleFindings] = await Promise.all([
+  const [tweetSentCount, rssAlerts, tomtomResult, googleResult] = await Promise.all([
     processUserTweetsAndNotify(prev, X_TARGET_USER),
     scanOpenRssFeeds(),
     probeTomTomBidirectional(),
     probeGoogleRoutesBidirectional(),
   ]);
 
-  const liveTrafficFindings = [...tomtomFindings, ...googleFindings];
+  // Merge directional leg metrics across TomTom (runs every 15m) & Google Routes (runs during PKT peak hours)
+  // If both providers probed the same leg, pick the higher delayPct so no congestion is missed.
+  const combinedLegMetrics = { ...tomtomResult.legMetrics };
+  for (const [legKey, gMetric] of Object.entries(googleResult.legMetrics)) {
+    const existing = combinedLegMetrics[legKey];
+    if (!existing || gMetric.closed || gMetric.delayPct >= existing.delayPct) {
+      combinedLegMetrics[legKey] = gMetric;
+    }
+  }
 
-  if (rssAlerts.length === 0 && liveTrafficFindings.length === 0) {
+  const activeCongestions = prev.activeCongestions || {};
+  const newlyOrWorsenedCongested = [];
+  const currentlyCongestedAll = [];
+  const clearedCongestions = [];
+  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+
+  for (const [legKey, metric] of Object.entries(combinedLegMetrics)) {
+    const isCongested = metric.closed || metric.delayPct > DELAY_THRESHOLD_PCT;
+    const prevRecord = activeCongestions[legKey];
+
+    if (isCongested) {
+      const severity = metric.closed
+        ? 'ROAD CLOSED'
+        : metric.delayPct >= 40
+          ? 'SEVERE CONGESTION'
+          : metric.delayPct >= 15
+            ? 'HEAVY TRAFFIC'
+            : 'TRAFFIC DELAY';
+
+      const detail = metric.closed
+        ? `No drivable route returned (${metric.source}). Alt: ${metric.alternate}`
+        : `${metric.liveMin} min live vs ${metric.baseMin} min normal (+${metric.delayPct}% expected delay via ${metric.source}). Alt: ${metric.alternate}`;
+
+      const item = {
+        key: legKey,
+        corridor: `${metric.corridorName} (${metric.directionLabel})`,
+        urgent: metric.closed || metric.delayPct >= 25,
+        severity,
+        detail,
+        delayPct: metric.delayPct,
+      };
+      currentlyCongestedAll.push(item);
+
+      const lastNotifiedMs = prevRecord?.lastNotifiedAt ? Date.parse(prevRecord.lastNotifiedAt) : 0;
+      const minutesSinceNotified = (nowMs - lastNotifiedMs) / 60000;
+      const worsenedSignificantly =
+        prevRecord && metric.delayPct - (prevRecord.lastNotifiedDelayPct || prevRecord.delayPct || 0) >= 10;
+
+      if (!prevRecord || worsenedSignificantly || minutesSinceNotified >= 60) {
+        newlyOrWorsenedCongested.push(item);
+        activeCongestions[legKey] = {
+          corridorName: metric.corridorName,
+          directionLabel: metric.directionLabel,
+          delayPct: metric.delayPct,
+          lastNotifiedDelayPct: metric.delayPct,
+          liveMin: metric.liveMin,
+          baseMin: metric.baseMin,
+          source: metric.source,
+          detectedAt: prevRecord?.detectedAt || nowIso,
+          lastNotifiedAt: nowIso,
+        };
+      } else {
+        activeCongestions[legKey] = {
+          ...prevRecord,
+          delayPct: metric.delayPct,
+          liveMin: metric.liveMin,
+          baseMin: metric.baseMin,
+          source: metric.source,
+        };
+      }
+    } else if (prevRecord) {
+      // Congestion dropped back to <= DELAY_THRESHOLD_PCT (<= 5%)!
+      clearedCongestions.push({
+        key: legKey,
+        corridor: `${metric.corridorName} (${metric.directionLabel})`,
+        detail: `Traffic flowing normally at ${metric.liveMin} min (delay dropped from +${prevRecord.delayPct}% down to +${metric.delayPct}% via ${metric.source}).`,
+      });
+      delete activeCongestions[legKey];
+    }
+  }
+
+  prev.activeCongestions = activeCongestions;
+
+  // 1. Send "Traffic Congestion Cleared" notification if any previously congested corridor leg has cleared
+  if (clearedCongestions.length > 0) {
+    const clearLines = [
+      `Traffic congestion has cleared (delay now <= ${DELAY_THRESHOLD_PCT}%):`,
+      ...clearedCongestions.map((c) => `• [CLEARED] ${c.corridor}: ${c.detail}`),
+    ];
+    if (currentlyCongestedAll.length > 0) {
+      clearLines.push('');
+      clearLines.push('Still experiencing delay:');
+      for (const rem of currentlyCongestedAll.slice(0, 5)) {
+        clearLines.push(`• [${rem.severity}] ${rem.corridor}: +${rem.delayPct}%`);
+      }
+    }
+    await publishNtfy({
+      title: 'RWP/ISB Traffic Congestion Cleared',
+      message: clearLines.join('\n'),
+      priority: 3,
+      tags: ['green_circle', 'car'],
+    });
+    console.log(`[ntfy] Dispatched congestion-cleared alert for ${clearedCongestions.length} corridor leg(s).`);
+  }
+
+  // 2. Send Traffic Congestion / Roadblock Alert when >5% delay or new RSS roadblock is detected
+  if (newlyOrWorsenedCongested.length === 0 && rssAlerts.length === 0) {
+    saveState(prev);
     console.log(
-      `No additional corridor roadblocks or heavy route delays detected (dispatched ${tweetSentCount} new @${X_TARGET_USER} tweet notification${tweetSentCount === 1 ? '' : 's'}).`
+      `No new >${DELAY_THRESHOLD_PCT}% corridor delays or roadblocks to report (active congested legs: ${currentlyCongestedAll.length}, cleared legs: ${clearedCongestions.length}, new @${X_TARGET_USER} tweets: ${tweetSentCount}).`
     );
     return;
   }
 
   const lines = [];
-  if (liveTrafficFindings.length > 0) {
-    lines.push('Live Bidirectional Traffic & Closures:');
-    for (const f of liveTrafficFindings.slice(0, 8)) {
+  const trafficToReport =
+    newlyOrWorsenedCongested.length > 0 ? newlyOrWorsenedCongested : currentlyCongestedAll;
+
+  if (trafficToReport.length > 0) {
+    lines.push(`Live Bidirectional Traffic Delays (>${DELAY_THRESHOLD_PCT}% Expected Delay):`);
+    for (const f of trafficToReport.slice(0, 10)) {
       lines.push(`• [${f.severity}] ${f.corridor}: ${f.detail}`);
     }
   }
@@ -1052,17 +1242,18 @@ async function main() {
   const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000;
   const lastTime = prev.lastDispatchedAt ? Date.parse(prev.lastDispatchedAt) : 0;
 
-  if (prev.lastHash === hash && lastTime > twoHoursAgo) {
-    console.log('Duplicate alert signature within 2-hour window — suppressing resend.');
+  if (newlyOrWorsenedCongested.length === 0 && prev.lastHash === hash && lastTime > twoHoursAgo) {
+    saveState(prev);
+    console.log('Duplicate advisory signature within 2-hour window — suppressing resend.');
     return;
   }
 
   const hasUrgent =
-    rssAlerts.some((a) => a.urgent) || liveTrafficFindings.some((f) => f.urgent);
+    rssAlerts.some((a) => a.urgent) || trafficToReport.some((f) => f.urgent);
 
   const title = hasUrgent
-    ? 'RWP/ISB Roadblock or VIP Movement Alert'
-    : 'RWP/ISB Heavy Traffic Delay Update';
+    ? 'RWP/ISB Traffic Congestion / Roadblock Alert'
+    : `RWP/ISB Traffic Delay Alert (>${DELAY_THRESHOLD_PCT}% Expected Delay)`;
 
   await publishNtfy({
     title,
@@ -1072,7 +1263,9 @@ async function main() {
     clickUrl: rssAlerts[0]?.link || '',
   });
 
-  saveState({ lastHash: hash, lastDispatchedAt: new Date().toISOString() });
+  prev.lastHash = hash;
+  prev.lastDispatchedAt = nowIso;
+  saveState(prev);
 }
 
 main().catch((err) => {

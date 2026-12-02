@@ -95,11 +95,11 @@ function classifyDelay(liveSec: number | null, staticSec: number | null): {
   const delayPercent = Math.round((delaySeconds / staticSec) * 100);
 
   let status: TrafficSeverity = 'clear';
-  if (delayPercent >= 85 || delaySeconds >= 1200) {
+  if (delayPercent >= 45 || delaySeconds >= 900) {
     status = 'blocked';
-  } else if (delayPercent >= 40 || delaySeconds >= 480) {
+  } else if (delayPercent >= 18 || delaySeconds >= 300) {
     status = 'heavy';
-  } else if (delayPercent >= 15 || delaySeconds >= 180) {
+  } else if (delayPercent > 5) {
     status = 'moderate';
   }
   return { delaySeconds, delayPercent, status };
@@ -694,7 +694,7 @@ app.get('/api/config', (_req, res) => {
   res.json({
     defaultNtfyServer: DEFAULT_NTFY_SERVER,
     defaultNtfyTopic: DEFAULT_NTFY_TOPIC,
-    delayThresholdPct: Number(process.env.DELAY_THRESHOLD_PCT || 35),
+    delayThresholdPct: Number(process.env.DELAY_THRESHOLD_PCT || 5),
     githubRepoUrl: GITHUB_REPO_URL,
     capabilities: {
       mapsConfigured: Boolean(getMapsApiKey()),
