@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -25,49 +26,23 @@ const GITHUB_REPO_URL = 'https://github.com/rehanbabar17-art/rwp-isb-traffic-mon
 
 const DEFAULT_NTFY_SERVER = (process.env.NTFY_SERVER || 'https://ntfy.sh').replace(/\/+$/, '');
 const DEFAULT_NTFY_TOPIC = (process.env.NTFY_TOPIC || '').trim();
+const DEFAULT_GITHUB_REPO = (
+  process.env.GITHUB_REPO || 'rehanbabar17-art/rwp-isb-traffic-monitor'
+).trim();
+
+let activeDelayThresholdPct = Math.min(
+  200,
+  Math.max(1, Math.round(Number(process.env.DELAY_THRESHOLD_PCT || 10) || 10))
+);
+let lastGithubSyncAt: string | null = null;
 
 const telemetryCache: Record<string, { data: CorridorTelemetry; expiresAt: number }> = {};
 let latestIntelScan: { data: IntelScanResult; expiresAt: number } | null = null;
 const dispatchHistory: NtfyDispatchRecord[] = [];
 
-const PUBLIC_RSS_FEEDS = [
-  {
-    label: 'Google News PK (Closures & VIP)',
-    url: 'https://news.google.com/rss/search?q=(%22Islamabad%22+OR+%22Rawalpindi%22)+(%22road+block%22+OR+%22roads+closed%22+OR+%22traffic+jam%22+OR+%22traffic+plan%22+OR+%22VIP+movement%22+OR+%22container%22+OR+%22diversion%22+OR+%22Red+Zone%22)+when:2d&hl=en-PK&gl=PK&ceid=PK:en',
-  },
-  {
-    label: 'Google News PK (8 Priority Corridors)',
-    url: 'https://news.google.com/rss/search?q=(%22Srinagar+Highway%22+OR+%22Islamabad+Expressway%22+OR+%22Murree+Road%22+OR+%22Jinnah+Avenue%22+OR+%229th+Avenue%22+OR+%22Club+Road%22+OR+%22Old+Airport+Road%22+OR+%22Gulberg%22+OR+%22Faizabad%22)+(%22traffic%22+OR+%22blocked%22+OR+%22closed%22+OR+%22protest%22+OR+%22VIP%22)+when:2d&hl=en-PK&gl=PK&ceid=PK:en',
-  },
-  {
-    label: 'Google News PK (ITP / CTP / CAOTG)',
-    url: 'https://news.google.com/rss/search?q=(%22Islamabad+Traffic+Police%22+OR+%22City+Traffic+Police+Rawalpindi%22+OR+%22CAOTG%22+OR+%22Champ+Alerts%22)+(%22traffic%22+OR+%22road%22+OR+%22closed%22+OR+%22diversion%22)+when:2d&hl=en-PK&gl=PK&ceid=PK:en',
-  },
-  {
-    label: 'Dawn Pakistan',
-    url: 'https://www.dawn.com/feeds/home',
-  },
-  {
-    label: 'Geo News Pakistan',
-    url: 'https://www.geo.tv/rss/1/1',
-  },
-  {
-    label: 'Express Tribune Pakistan',
-    url: 'https://tribune.com.pk/feed/pakistan',
-  },
-];
-
-const TWIN_CITIES_TERMS = [
-  'islamabad', 'rawalpindi', 'twin cities', 'faizabad', 'zero point', 'red zone',
-  'd-chowk', 'd chowk', 'murree road', 'srinagar highway', 'islamabad expressway',
-  'islamabad highway', 'jinnah avenue', '9th avenue', 'club road', 'old airport road',
-  'gulberg', 'caotg', 'champ alerts', 'itp', 'ctp rawalpindi', 'serena chowk',
-  'rawal dam', 'koral', 'chandni chowk', 'committee chowk', 'blue area',
-];
 const VIP_TERMS = ['vip movement', 'vvip', 'protocol route', 'foreign dignitary', 'foreign delegation', 'state visit', 'motorcade', 'cricket team route', 'team movement', 'security route'];
 const BLOCK_TERMS = ['road block', 'roadblock', 'roads closed', 'road closed', 'sealed', 'container', 'blockade', 'sit-in', 'dharna', 'closure', 'entry closed'];
 const DIVERSION_TERMS = ['diversion', 'traffic plan', 'alternate route', 'alternative route', 'detour', 'rerouted', 'traffic advisory'];
-const SLOW_TERMS = ['traffic jam', 'gridlock', 'heavy traffic', 'slow traffic', 'massive jam', 'choked', 'long queues', 'snarl', 'congestion', 'bumper-to-bumper'];
 
 function getMapsApiKey(): string {
   return (process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
@@ -75,6 +50,16 @@ function getMapsApiKey(): string {
 
 function getTomTomApiKey(): string {
   return (process.env.TOMTOM_API_KEY || '').trim();
+}
+
+function getGithubToken(): string {
+  return (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+}
+
+function getGithubRepoSlug(): string {
+  return /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(DEFAULT_GITHUB_REPO)
+    ? DEFAULT_GITHUB_REPO
+    : 'rehanbabar17-art/rwp-isb-traffic-monitor';
 }
 
 function parseDurationSeconds(durationStr?: string): number | null {
@@ -94,12 +79,15 @@ function classifyDelay(liveSec: number | null, staticSec: number | null): {
   const delaySeconds = Math.max(0, liveSec - staticSec);
   const delayPercent = Math.round((delaySeconds / staticSec) * 100);
 
+  const heavyCutoff = Math.max(activeDelayThresholdPct + 10, 20);
+  const blockedCutoff = Math.max(activeDelayThresholdPct + 30, 40);
+
   let status: TrafficSeverity = 'clear';
-  if (delayPercent >= 45 || delaySeconds >= 900) {
+  if (delayPercent >= blockedCutoff || delaySeconds >= 900) {
     status = 'blocked';
-  } else if (delayPercent >= 18 || delaySeconds >= 300) {
+  } else if (delayPercent >= heavyCutoff || delaySeconds >= 300) {
     status = 'heavy';
-  } else if (delayPercent > 10) {
+  } else if (delayPercent > activeDelayThresholdPct) {
     status = 'moderate';
   }
   return { delaySeconds, delayPercent, status };
@@ -589,21 +577,237 @@ async function runOpenIntelligenceScan(forceRefresh = false): Promise<IntelScanR
   return result;
 }
 
+function updateLocalThresholdFiles(nextThreshold: number) {
+  process.env.DELAY_THRESHOLD_PCT = String(nextThreshold);
+
+  // Update local .env if present (gitignored)
+  const envPath = path.join(__dirname, '.env');
+  try {
+    if (fs.existsSync(envPath)) {
+      const content = fs.readFileSync(envPath, 'utf8');
+      const updated = /^DELAY_THRESHOLD_PCT=/m.test(content)
+        ? content.replace(/^DELAY_THRESHOLD_PCT=.*$/m, `DELAY_THRESHOLD_PCT="${nextThreshold}"`)
+        : `${content.trim()}\nDELAY_THRESHOLD_PCT="${nextThreshold}"\n`;
+      fs.writeFileSync(envPath, updated, 'utf8');
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  // Update local scripts/monitor.mjs default
+  const monitorPath = path.join(__dirname, 'scripts', 'monitor.mjs');
+  try {
+    if (fs.existsSync(monitorPath)) {
+      const content = fs.readFileSync(monitorPath, 'utf8');
+      const updated = content.replace(
+        /const DELAY_THRESHOLD_PCT = Number\(process\.env\.DELAY_THRESHOLD_PCT \|\| \d+\);/,
+        `const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || ${nextThreshold});`
+      );
+      fs.writeFileSync(monitorPath, updated, 'utf8');
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  // Update local .github/workflows/traffic-monitor.yml default
+  const wfPath = path.join(__dirname, '.github', 'workflows', 'traffic-monitor.yml');
+  try {
+    if (fs.existsSync(wfPath)) {
+      const content = fs.readFileSync(wfPath, 'utf8');
+      const updated = content.replace(
+        /DELAY_THRESHOLD_PCT: \$\{\{ vars\.DELAY_THRESHOLD_PCT \|\| '\d+' \}\}/,
+        `DELAY_THRESHOLD_PCT: \${{ vars.DELAY_THRESHOLD_PCT || '${nextThreshold}' }}`
+      );
+      fs.writeFileSync(wfPath, updated, 'utf8');
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+function reclassifyCachedTelemetry() {
+  for (const entry of Object.values(telemetryCache)) {
+    const t = entry.data;
+    if (t.liveDurationSeconds !== null && t.staticDurationSeconds !== null) {
+      const classified = classifyDelay(t.liveDurationSeconds, t.staticDurationSeconds);
+      t.status = classified.status;
+      t.delayPercent = classified.delayPercent;
+      t.delaySeconds = classified.delaySeconds;
+    }
+  }
+}
+
 const app = express();
 app.use(express.json({ limit: '256kb' }));
 
-app.get('/api/config', (_req, res) => {
+app.get('/api/config', async (_req, res) => {
+  const token = getGithubToken();
+  const repoSlug = getGithubRepoSlug();
+
+  // Pull live DELAY_THRESHOLD_PCT variable from GitHub Actions if configured
+  if (token) {
+    try {
+      const ghRes = await fetch(
+        `https://api.github.com/repos/${repoSlug}/actions/variables/DELAY_THRESHOLD_PCT`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'rwp-isb-traffic-monitor',
+          },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (ghRes.ok) {
+        const ghVar = (await ghRes.json()) as { value?: string; updated_at?: string };
+        const parsedVal = Number(ghVar.value);
+        if (Number.isFinite(parsedVal) && parsedVal >= 1 && parsedVal <= 200) {
+          activeDelayThresholdPct = Math.round(parsedVal);
+        }
+        if (ghVar.updated_at) {
+          lastGithubSyncAt = ghVar.updated_at;
+        }
+      }
+    } catch {
+      // Fall back to current activeDelayThresholdPct if GitHub API is unreachable
+    }
+  }
+
   res.json({
     defaultNtfyServer: DEFAULT_NTFY_SERVER,
     defaultNtfyTopic: DEFAULT_NTFY_TOPIC,
-    delayThresholdPct: Number(process.env.DELAY_THRESHOLD_PCT || 10),
+    delayThresholdPct: activeDelayThresholdPct,
     githubRepoUrl: GITHUB_REPO_URL,
+    githubRepoSlug: repoSlug,
+    githubSyncConfigured: Boolean(token),
+    lastGithubSyncAt,
     capabilities: {
       mapsConfigured: Boolean(getMapsApiKey()),
       tomtomConfigured: Boolean(getTomTomApiKey()),
       openRssEnabled: true,
+      githubSyncConfigured: Boolean(token),
     },
   });
+});
+
+app.post('/api/github/sync-threshold', async (req, res) => {
+  try {
+    const rawVal = Number(req.body?.delayThresholdPct);
+    const triggerRun = Boolean(req.body?.triggerRun);
+
+    if (!Number.isFinite(rawVal) || rawVal < 1 || rawVal > 200) {
+      res.status(400).json({
+        error: 'Delay threshold must be a valid percentage between 1% and 200%.',
+      });
+      return;
+    }
+
+    const nextThreshold = Math.round(rawVal);
+    activeDelayThresholdPct = nextThreshold;
+    updateLocalThresholdFiles(nextThreshold);
+    reclassifyCachedTelemetry();
+
+    const token = getGithubToken();
+    const repoSlug = getGithubRepoSlug();
+
+    if (!token) {
+      res.status(400).json({
+        error: 'GITHUB_TOKEN is not configured on the server. Local threshold updated to +' + nextThreshold + '%, but could not sync to GitHub Actions.',
+        delayThresholdPct: nextThreshold,
+        githubSynced: false,
+      });
+      return;
+    }
+
+    // 1. Update DELAY_THRESHOLD_PCT in GitHub Actions Repository Variables
+    const patchRes = await fetch(
+      `https://api.github.com/repos/${repoSlug}/actions/variables/DELAY_THRESHOLD_PCT`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'rwp-isb-traffic-monitor',
+        },
+        body: JSON.stringify({
+          name: 'DELAY_THRESHOLD_PCT',
+          value: String(nextThreshold),
+        }),
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+
+    if (patchRes.status === 404) {
+      const postRes = await fetch(
+        `https://api.github.com/repos/${repoSlug}/actions/variables`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+            'User-Agent': 'rwp-isb-traffic-monitor',
+          },
+          body: JSON.stringify({
+            name: 'DELAY_THRESHOLD_PCT',
+            value: String(nextThreshold),
+          }),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      if (!postRes.ok) {
+        const errBody = await postRes.text();
+        throw new Error(`GitHub Actions Variable creation failed (HTTP ${postRes.status}): ${errBody.slice(0, 160)}`);
+      }
+    } else if (!patchRes.ok) {
+      const errBody = await patchRes.text();
+      throw new Error(`GitHub Actions Variable update failed (HTTP ${patchRes.status}): ${errBody.slice(0, 160)}`);
+    }
+
+    // 2. Optionally trigger an immediate GitHub Actions workflow run with the new threshold
+    let workflowDispatched = false;
+    if (triggerRun) {
+      const dispRes = await fetch(
+        `https://api.github.com/repos/${repoSlug}/actions/workflows/traffic-monitor.yml/dispatches`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+            'User-Agent': 'rwp-isb-traffic-monitor',
+          },
+          body: JSON.stringify({
+            ref: 'main',
+            inputs: {
+              send_test: 'false',
+              dry_run: 'false',
+            },
+          }),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      workflowDispatched = dispRes.ok;
+    }
+
+    lastGithubSyncAt = new Date().toISOString();
+
+    res.json({
+      ok: true,
+      delayThresholdPct: nextThreshold,
+      githubSynced: true,
+      githubRepoSlug: repoSlug,
+      workflowDispatched,
+      syncedAt: lastGithubSyncAt,
+      telemetry: Object.fromEntries(
+        Object.entries(telemetryCache).map(([id, item]) => [id, item.data])
+      ),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to sync threshold with GitHub.';
+    res.status(500).json({ error: message });
+  }
 });
 
 app.get('/api/corridors', (_req, res) => {

@@ -67,6 +67,12 @@ export default function App() {
   const [ntfyServer, setNtfyServer] = useState('https://ntfy.sh');
   const [ntfyTopic, setNtfyTopic] = useState('');
   const [delayThresholdPct, setDelayThresholdPct] = useState(10);
+  const [quickThresholdInput, setQuickThresholdInput] = useState(10);
+  const [lastGithubSyncAt, setLastGithubSyncAt] = useState<string | null>(null);
+  const [syncingThreshold, setSyncingThreshold] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
   const [githubRepoUrl, setGithubRepoUrl] = useState(
     'https://github.com/rehanbabar17-art/rwp-isb-traffic-monitor'
   );
@@ -107,7 +113,11 @@ export default function App() {
           const cfg = await cfgRes.json();
           if (cfg.defaultNtfyServer) setNtfyServer(cfg.defaultNtfyServer);
           if (cfg.defaultNtfyTopic) setNtfyTopic(cfg.defaultNtfyTopic);
-          if (typeof cfg.delayThresholdPct === 'number') setDelayThresholdPct(cfg.delayThresholdPct);
+          if (typeof cfg.delayThresholdPct === 'number') {
+            setDelayThresholdPct(cfg.delayThresholdPct);
+            setQuickThresholdInput(cfg.delayThresholdPct);
+          }
+          if (cfg.lastGithubSyncAt) setLastGithubSyncAt(cfg.lastGithubSyncAt);
           if (cfg.githubRepoUrl) setGithubRepoUrl(cfg.githubRepoUrl);
         }
         if (corrRes.ok) {
@@ -280,6 +290,48 @@ export default function App() {
     }
   }, [ntfyServer, ntfyTopic, draft]);
 
+  const handleSyncThreshold = useCallback(async (nextThreshold: number, triggerRun = false) => {
+    setSyncingThreshold(true);
+    setSyncStatus(null);
+    try {
+      const res = await fetch('/api/github/sync-threshold', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          delayThresholdPct: nextThreshold,
+          triggerRun,
+        }),
+      });
+      const data = await res.json();
+      if (typeof data?.delayThresholdPct === 'number') {
+        setDelayThresholdPct(data.delayThresholdPct);
+        setQuickThresholdInput(data.delayThresholdPct);
+      }
+      if (data?.telemetry) {
+        setTelemetryById((prev) => ({ ...prev, ...data.telemetry }));
+      }
+      if (data?.syncedAt) {
+        setLastGithubSyncAt(data.syncedAt);
+      }
+      if (!res.ok) {
+        throw new Error(data?.error || 'Failed to sync threshold with GitHub.');
+      }
+      setSyncStatus({
+        type: 'success',
+        text: `Synced DELAY_THRESHOLD_PCT = ${data.delayThresholdPct}% to GitHub Actions (${data.githubRepoSlug})${
+          data.workflowDispatched ? ' and triggered a live GitHub Actions monitor run!' : '.'
+        }`,
+      });
+    } catch (err) {
+      setSyncStatus({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to sync threshold with GitHub.',
+      });
+    } finally {
+      setSyncingThreshold(false);
+    }
+  }, []);
+
   const metrics = useMemo(() => {
     const probed = Object.values(telemetryById).filter((t) => t.liveDurationSeconds !== null);
     const disruptedRoutes = probed.filter(
@@ -369,7 +421,7 @@ export default function App() {
 
           <div className="flex-1 overflow-y-auto p-3">
             <div className="px-2 py-1.5 text-[11px] font-semibold text-slate-500">
-              Focus Corridors (8)
+              Focus Corridors ({FOCUS_CORRIDORS.length})
             </div>
             <div className="mt-1 space-y-0.5">
               {FOCUS_CORRIDORS.map((corridor) => {
@@ -482,6 +534,41 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
+              {/* Quick Inline Delay Threshold & GitHub Sync Control */}
+              <div className="hidden md:flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1">
+                <label
+                  htmlFor="header-threshold-input"
+                  className="text-[11px] font-medium text-slate-600 whitespace-nowrap"
+                >
+                  Alert Delay &gt;
+                </label>
+                <input
+                  id="header-threshold-input"
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={quickThresholdInput}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) {
+                      setQuickThresholdInput(Math.min(200, Math.max(1, Math.round(v))));
+                    }
+                  }}
+                  className="w-12 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none tabular-nums"
+                />
+                <span className="font-mono text-xs font-semibold text-slate-700">%</span>
+                <button
+                  type="button"
+                  onClick={() => handleSyncThreshold(quickThresholdInput, false)}
+                  disabled={syncingThreshold}
+                  className="ml-1 inline-flex items-center gap-1 rounded bg-slate-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                  title="Sync DELAY_THRESHOLD_PCT directly to GitHub Actions"
+                >
+                  <GitBranch className={`h-3 w-3 ${syncingThreshold ? 'animate-spin' : ''}`} />
+                  {syncingThreshold ? 'Syncing...' : 'Sync GitHub'}
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => setActiveTab('ntfy')}
@@ -506,6 +593,25 @@ export default function App() {
           </header>
 
           <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-6 p-4 lg:p-6">
+            {syncStatus && activeTab !== 'github' && (
+              <div
+                className={`flex items-center justify-between gap-3 border px-4 py-2.5 text-xs ${
+                  syncStatus.type === 'success'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-red-200 bg-red-50 text-red-900'
+                }`}
+              >
+                <span>{syncStatus.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setSyncStatus(null)}
+                  className="font-medium underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             {/* Summary Metrics Strip */}
             <section className="grid grid-cols-2 divide-y divide-slate-200 border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
               <div className="p-4">
@@ -528,7 +634,7 @@ export default function App() {
                   {metrics.activeDisruptions}
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
-                  Roadblocks, VIP & heavy delays
+                  Routes &gt;+{delayThresholdPct}% delay &amp; @shaheryarhassan alerts
                 </div>
               </div>
 
@@ -543,12 +649,23 @@ export default function App() {
               </div>
 
               <div className="p-4">
-                <div className="text-xs text-slate-500">ntfy Alerts Sent</div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-slate-500">GitHub Alert Threshold</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('github')}
+                    className="text-[11px] font-medium text-slate-700 underline hover:text-slate-950"
+                  >
+                    Configure
+                  </button>
+                </div>
                 <div className="mt-1.5 font-mono text-2xl font-semibold text-slate-950 tabular-nums">
-                  {metrics.dispatchedCount}
+                  &gt;+{delayThresholdPct}%
                 </div>
                 <div className="mt-1 truncate font-mono text-[11px] text-slate-500">
-                  {ntfyTopic}
+                  {lastGithubSyncAt
+                    ? `Synced ${new Date(lastGithubSyncAt).toLocaleTimeString()}`
+                    : 'Synced with GitHub Actions'}
                 </div>
               </div>
             </section>
@@ -678,11 +795,11 @@ export default function App() {
                     })()}
                   </div>
 
-                  {/* All 8 Corridors Status Table */}
+                  {/* All 9 Corridors Status Table */}
                   <div className="flex-1 border border-slate-200 bg-white">
                     <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
                       <h3 className="text-sm font-semibold text-slate-900">
-                        Priority Roads Telemetry
+                        Priority Roads Telemetry ({FOCUS_CORRIDORS.length})
                       </h3>
                       <span className="text-xs text-slate-500">Click row to focus</span>
                     </div>
@@ -776,6 +893,10 @@ export default function App() {
                 githubRepoUrl={githubRepoUrl}
                 ntfyTopic={ntfyTopic}
                 delayThresholdPct={delayThresholdPct}
+                lastGithubSyncAt={lastGithubSyncAt}
+                syncingThreshold={syncingThreshold}
+                syncStatus={syncStatus}
+                onSyncThreshold={handleSyncThreshold}
               />
             )}
           </main>
