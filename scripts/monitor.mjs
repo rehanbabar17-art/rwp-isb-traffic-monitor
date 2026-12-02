@@ -1175,6 +1175,11 @@ async function main() {
         };
       }
     } else if (prevRecord) {
+      // Only clear a Google Routes congestion when Google Routes itself confirms <= threshold
+      // (TomTom does not have live traffic probe feeds in Pakistan and always reports 0% delay).
+      if (prevRecord.source === 'Google Routes' && metric.source !== 'Google Routes') {
+        continue;
+      }
       // Congestion dropped back to <= DELAY_THRESHOLD_PCT (<= 5%)!
       clearedCongestions.push({
         key: legKey,
