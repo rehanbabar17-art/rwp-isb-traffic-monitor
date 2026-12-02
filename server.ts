@@ -523,25 +523,11 @@ async function runOpenIntelligenceScan(forceRefresh = false): Promise<IntelScanR
     return latestIntelScan.data;
   }
 
-  const feeds = [...PUBLIC_RSS_FEEDS];
-  const customRaw = (process.env.CUSTOM_RSS_FEEDS || '').trim();
-  if (customRaw) {
-    for (const entry of customRaw.split(',')) {
-      try {
-        validatePublicHttpsUrl(entry);
-        feeds.push({ label: new URL(entry.trim()).hostname, url: entry.trim() });
-      } catch {
-        // Ignore invalid custom feed URL
-      }
-    }
-  }
-
-  const seenTitles = new Set<string>();
   const alerts: IntelAlert[] = [];
   const sources: GroundingSource[] = [];
   const seenUris = new Set<string>();
 
-  // 1. Fetch live @shaheryarhassan (CAOTG) tweets via x-tweet-fetcher methodology
+  // Fetch live @shaheryarhassan (CAOTG) tweets via x-tweet-fetcher methodology
   const xtfTweets = await fetchShaheryarHassanTweetsXtf('shaheryarhassan');
   const twoDaysAgoSec = Math.floor(Date.now() / 1000) - 48 * 3600;
   for (const tw of xtfTweets) {
@@ -587,94 +573,10 @@ async function runOpenIntelligenceScan(forceRefresh = false): Promise<IntelScanR
     }
   }
 
-  await Promise.all(
-    feeds.map(async (feed) => {
-      try {
-        const res = await fetch(feed.url, {
-          headers: {
-            'User-Agent': 'rwp-isb-traffic-monitor/1.0',
-            Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
-          },
-          signal: AbortSignal.timeout(12000),
-        });
-        if (!res.ok) return;
-        const xml = await res.text();
-        const blocks = xml.match(/<(item|entry)\b[\s\S]*?<\/\1>/gi) || [];
-
-        for (const block of blocks) {
-          const title = decodeXmlEntities(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(block)?.[1] || '');
-          if (!title) continue;
-
-          const linkHref = /<link[^>]+href=["']([^"']+)["'][^>]*\/?>/i.exec(block)?.[1] || '';
-          const linkText = /<link[^>]*>([\s\S]*?)<\/link>/i.exec(block)?.[1] || '';
-          const link = decodeXmlEntities(linkHref || linkText);
-          const desc = decodeXmlEntities(/<(description|summary|content)[^>]*>([\s\S]*?)<\/\1>/i.exec(block)?.[1] || '');
-          const srcLabel =
-            decodeXmlEntities(/<source[^>]*>([\s\S]*?)<\/source>/i.exec(block)?.[1] || '') ||
-            feed.label;
-          const pubRaw = decodeXmlEntities(
-            /<(pubDate|published|updated)[^>]*>([\s\S]*?)<\/\1>/i.exec(block)?.[2] || ''
-          );
-          const publishedMs = pubRaw ? Date.parse(pubRaw) : NaN;
-          const validMs = Number.isFinite(publishedMs) ? publishedMs : null;
-
-          const haystack = `${title} ${desc}`.toLowerCase();
-          if (!TWIN_CITIES_TERMS.some((t) => haystack.includes(t))) continue;
-
-          const isVip = VIP_TERMS.some((t) => haystack.includes(t));
-          const isBlock = BLOCK_TERMS.some((t) => haystack.includes(t));
-          const isDiversion = DIVERSION_TERMS.some((t) => haystack.includes(t));
-          const isSlow = SLOW_TERMS.some((t) => haystack.includes(t));
-          if (!isVip && !isBlock && !isDiversion && !isSlow) continue;
-
-          const normTitle = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 72);
-          if (seenTitles.has(normTitle)) continue;
-          seenTitles.add(normTitle);
-
-          const matchedCorridor = FOCUS_CORRIDORS.find(
-            (c) =>
-              haystack.includes(c.name.toLowerCase()) ||
-              c.watchKeywords.some((kw) => haystack.includes(kw.toLowerCase()))
-          );
-
-          const category: IncidentCategory = isVip
-            ? 'vip_movement'
-            : isBlock
-              ? 'road_block'
-              : isDiversion
-                ? 'diversion'
-                : 'slow_traffic';
-
-          alerts.push({
-            id: `rss-${Date.now()}-${alerts.length}`,
-            corridorId: matchedCorridor?.id ?? null,
-            corridorName: matchedCorridor?.name ?? 'Rawalpindi / Islamabad',
-            category,
-            severity: isVip || isBlock ? 'critical' : isDiversion ? 'high' : 'medium',
-            headline: title,
-            details: desc && desc !== title ? desc.slice(0, 320) : `Reported via ${srcLabel}.`,
-            sourceLabel: srcLabel,
-            reportedWindow: formatRelativeAge(validMs),
-            alternateSuggestion:
-              matchedCorridor?.alternateRoute ||
-              'Follow ITP FM 92.4 / CTP Rawalpindi RASTA FM 88.6 for active diversions.',
-          });
-
-          if (link && /^https?:\/\//i.test(link) && !seenUris.has(link)) {
-            seenUris.add(link);
-            sources.push({ title, uri: link });
-          }
-        }
-      } catch {
-        // Continue scanning remaining feeds
-      }
-    })
-  );
-
   const summary =
     alerts.length > 0
-      ? `Open RSS & Pakistan traffic feed scan found ${alerts.length} recent Twin Cities traffic, roadblock, or VIP advisory item${alerts.length > 1 ? 's' : ''} across ${feeds.length} public sources (zero AI Studio dependency).`
-      : `Scanned ${feeds.length} open public news and traffic advisory feeds for Rawalpindi & Islamabad — no recent roadblock, VIP closure, or major traffic jam notices reported in the last 48 hours.`;
+      ? `Live @shaheryarhassan (Champ Alerts On The Go / #CAOTG) X timeline scan returned ${alerts.length} recent update${alerts.length > 1 ? 's' : ''} via x-tweet-fetcher.`
+      : `Scanned @shaheryarhassan (Champ Alerts On The Go / #CAOTG) X timeline via x-tweet-fetcher — no new posts in the last 48 hours.`;
 
   const result: IntelScanResult = {
     scannedAt: new Date().toISOString(),
@@ -694,7 +596,7 @@ app.get('/api/config', (_req, res) => {
   res.json({
     defaultNtfyServer: DEFAULT_NTFY_SERVER,
     defaultNtfyTopic: DEFAULT_NTFY_TOPIC,
-    delayThresholdPct: Number(process.env.DELAY_THRESHOLD_PCT || 5),
+    delayThresholdPct: Number(process.env.DELAY_THRESHOLD_PCT || 10),
     githubRepoUrl: GITHUB_REPO_URL,
     capabilities: {
       mapsConfigured: Boolean(getMapsApiKey()),

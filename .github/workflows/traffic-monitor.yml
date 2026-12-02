@@ -52,18 +52,15 @@ jobs:
 
       - name: Run standalone Rawalpindi-Islamabad traffic & @shaheryarhassan X monitor
         env:
-          # Reads your private topic from GitHub Repository Secret NTFY_TOPIC.
-          # Add GOOGLE_MAPS_API_KEY (Routes API) and/or TOMTOM_API_KEY in GitHub Secrets for live road delay checks.
+          # Reads your private topic from GitHub Repository Secret NTFY_TOPIC
+          # and Google Maps Routes API key from GOOGLE_MAPS_API_KEY.
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_SERVER: ${{ secrets.NTFY_SERVER || 'https://ntfy.sh' }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
-          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
           GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
-          CUSTOM_RSS_FEEDS: ${{ vars.CUSTOM_RSS_FEEDS }}
           X_TARGET_USER: ${{ vars.X_TARGET_USER || 'shaheryarhassan' }}
           XTF_NITTER: ${{ vars.XTF_NITTER }}
           DELAY_THRESHOLD_PCT: ${{ vars.DELAY_THRESHOLD_PCT || '10' }}
-          ALERT_MAX_AGE_HOURS: ${{ vars.ALERT_MAX_AGE_HOURS || '12' }}
           SEND_TEST: ${{ inputs.send_test || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
           FORCE_GOOGLE_PROBE: ${{ inputs.force_google_probe || 'false' }}

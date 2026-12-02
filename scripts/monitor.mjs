@@ -63,11 +63,8 @@ const STATE_FILE = path.resolve(process.cwd(), '.monitor-state.json');
 const NTFY_SERVER = (cleanSecret(process.env.NTFY_SERVER) || 'https://ntfy.sh').replace(/\/+$/, '');
 const NTFY_TOPIC = cleanSecret(process.env.NTFY_TOPIC);
 const NTFY_TOKEN = cleanSecret(process.env.NTFY_TOKEN);
-const TOMTOM_API_KEY = cleanSecret(process.env.TOMTOM_API_KEY);
 const GOOGLE_MAPS_API_KEY = cleanSecret(process.env.GOOGLE_MAPS_API_KEY);
-const CUSTOM_RSS_FEEDS = cleanSecret(process.env.CUSTOM_RSS_FEEDS);
 const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || 10);
-const ALERT_MAX_AGE_HOURS = Number(process.env.ALERT_MAX_AGE_HOURS || 12);
 const DRY_RUN = process.env.DRY_RUN === 'true';
 const SEND_TEST = process.env.SEND_TEST === 'true';
 const FORCE_GOOGLE_PROBE = process.env.FORCE_GOOGLE_PROBE === 'true';
@@ -90,6 +87,19 @@ const CORRIDORS = [
     destinationAddress: 'Koral Chowk, Islamabad Expressway, Islamabad, Pakistan',
     alternate: 'Chaklala Cantt inner link via Airport Link Road or Gulzar-e-Quaid service lane',
     keywords: ['old airport road', 'chaklala', 'nur khan', 'amma chowk', 'scheme 3', 'scheme iii'],
+  },
+  {
+    id: 'rawal-road',
+    name: 'Rawal Road',
+    city: 'Rawalpindi',
+    forwardLabel: 'Old Airport Rd Turn -> Chandni Chowk (Murree Rd)',
+    reverseLabel: 'Chandni Chowk (Murree Rd) -> Old Airport Rd Turn',
+    originCoords: { lat: 33.5978, lng: 73.0846 },
+    destinationCoords: { lat: 33.6285, lng: 73.0725 },
+    originAddress: 'Rawal Road Turn, Old Airport Road, Rawalpindi, Pakistan',
+    destinationAddress: 'Chandni Chowk, Rawal Road and Murree Road, Rawalpindi, Pakistan',
+    alternate: 'Murree Road via Marrir Chowk / Committee Chowk or Tipu Road',
+    keywords: ['rawal road', 'chandni chowk', 'flying club chowk', 'farooq-e-azam road'],
   },
   {
     id: 'gulberg-avenue',
@@ -184,110 +194,6 @@ const CORRIDORS = [
   },
 ];
 
-const PUBLIC_RSS_FEEDS = [
-  {
-    label: 'Google News PK (Twin Cities Closures & VIP)',
-    url: 'https://news.google.com/rss/search?q=(%22Islamabad%22+OR+%22Rawalpindi%22)+(%22road+block%22+OR+%22roads+closed%22+OR+%22traffic+jam%22+OR+%22traffic+plan%22+OR+%22VIP+movement%22+OR+%22container%22+OR+%22diversion%22+OR+%22Red+Zone%22)+when:1d&hl=en-PK&gl=PK&ceid=PK:en',
-  },
-  {
-    label: 'Google News PK (8 Priority Corridors)',
-    url: 'https://news.google.com/rss/search?q=(%22Srinagar+Highway%22+OR+%22Islamabad+Expressway%22+OR+%22Murree+Road%22+OR+%22Jinnah+Avenue%22+OR+%229th+Avenue%22+OR+%22Club+Road%22+OR+%22Old+Airport+Road%22+OR+%22Gulberg%22+OR+%22Faizabad%22)+(%22traffic%22+OR+%22blocked%22+OR+%22closed%22+OR+%22protest%22+OR+%22VIP%22)+when:1d&hl=en-PK&gl=PK&ceid=PK:en',
-  },
-  {
-    label: 'Google News PK (ITP / CTP / CAOTG)',
-    url: 'https://news.google.com/rss/search?q=(%22Islamabad+Traffic+Police%22+OR+%22City+Traffic+Police+Rawalpindi%22+OR+%22CAOTG%22+OR+%22Champ+Alerts%22)+(%22traffic%22+OR+%22road%22+OR+%22closed%22+OR+%22diversion%22)+when:1d&hl=en-PK&gl=PK&ceid=PK:en',
-  },
-  {
-    label: 'Dawn Pakistan',
-    url: 'https://www.dawn.com/feeds/home',
-  },
-  {
-    label: 'Geo News Pakistan',
-    url: 'https://www.geo.tv/rss/1/1',
-  },
-  {
-    label: 'Express Tribune Pakistan',
-    url: 'https://tribune.com.pk/feed/pakistan',
-  },
-];
-
-const TWIN_CITIES_TERMS = [
-  'islamabad', 'rawalpindi', 'twin cities', 'faizabad', 'zero point', 'red zone',
-  'd-chowk', 'd chowk', 'murree road', 'srinagar highway', 'islamabad expressway',
-  'islamabad highway', 'jinnah avenue', '9th avenue', 'club road', 'old airport road',
-  'gulberg', 'caotg', 'champ alerts', 'itp', 'ctp rawalpindi', 'serena chowk',
-  'rawal dam', 'koral', 'chandni chowk', 'committee chowk', 'blue area',
-];
-
-const VIP_TERMS = [
-  'vip movement', 'vvip', 'protocol route', 'foreign dignitary', 'foreign delegation',
-  'state visit', 'prime minister convoy', 'president movement', 'motorcade',
-  'cricket team route', 'team movement', 'security route',
-];
-
-const BLOCK_TERMS = [
-  'road block', 'roadblock', 'roads closed', 'road closed', 'sealed', 'container',
-  'containers placed', 'blockade', 'sit-in', 'dharna', 'protest blocks',
-  'entry closed', 'shut down', 'closure',
-];
-
-const DIVERSION_TERMS = [
-  'diversion', 'traffic plan', 'alternate route', 'alternative route',
-  'detour', 'rerouted', 'traffic advisory',
-];
-
-const SLOW_TERMS = [
-  'traffic jam', 'gridlock', 'heavy traffic', 'slow traffic', 'massive jam',
-  'choked', 'long queues', 'snarl', 'congestion', 'bumper-to-bumper', 'accident blocks',
-];
-
-function decodeXmlEntities(str) {
-  return String(str || '')
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function parseRssXml(xml, fallbackSource) {
-  const items = [];
-  const itemMatches = xml.match(/<(item|entry)\b[\s\S]*?<\/\1>/gi) || [];
-
-  for (const block of itemMatches) {
-    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block);
-    const linkHrefMatch = /<link[^>]+href=["']([^"']+)["'][^>]*\/?>/i.exec(block);
-    const linkTextMatch = /<link[^>]*>([\s\S]*?)<\/link>/i.exec(block);
-    const pubMatch = /<(pubDate|published|updated)[^>]*>([\s\S]*?)<\/\1>/i.exec(block);
-    const descMatch = /<(description|summary|content)[^>]*>([\s\S]*?)<\/\1>/i.exec(block);
-    const sourceMatch = /<source[^>]*>([\s\S]*?)<\/source>/i.exec(block);
-
-    const title = decodeXmlEntities(titleMatch?.[1] || '');
-    const link = decodeXmlEntities(linkHrefMatch?.[1] || linkTextMatch?.[1] || '');
-    const description = decodeXmlEntities(descMatch?.[1] || '');
-    const source = decodeXmlEntities(sourceMatch?.[1] || '') || fallbackSource;
-    const pubRaw = decodeXmlEntities(pubMatch?.[2] || '');
-    const publishedMs = pubRaw ? Date.parse(pubRaw) : NaN;
-
-    if (title) {
-      items.push({
-        title,
-        link: /^https?:\/\//i.test(link) ? link : '',
-        description,
-        source,
-        publishedAt: Number.isFinite(publishedMs) ? new Date(publishedMs).toISOString() : null,
-        publishedMs: Number.isFinite(publishedMs) ? publishedMs : null,
-      });
-    }
-  }
-  return items;
-}
-
 function validatePublicHttpsUrl(rawUrl) {
   try {
     const u = new URL(rawUrl.trim());
@@ -310,199 +216,6 @@ function validatePublicHttpsUrl(rawUrl) {
   }
 }
 
-function classifyRssItem(item) {
-  const haystack = `${item.title} ${item.description}`.toLowerCase();
-  if (!TWIN_CITIES_TERMS.some((term) => haystack.includes(term))) return null;
-
-  const isVip = VIP_TERMS.some((t) => haystack.includes(t));
-  const isBlock = BLOCK_TERMS.some((t) => haystack.includes(t));
-  const isDiversion = DIVERSION_TERMS.some((t) => haystack.includes(t));
-  const isSlow = SLOW_TERMS.some((t) => haystack.includes(t));
-
-  if (!isVip && !isBlock && !isDiversion && !isSlow) return null;
-
-  if (item.publishedMs !== null) {
-    const cutoff = Date.now() - ALERT_MAX_AGE_HOURS * 60 * 60 * 1000;
-    if (item.publishedMs < cutoff) return null;
-  }
-
-  let matchedCorridor = null;
-  for (const c of CORRIDORS) {
-    if (haystack.includes(c.name.toLowerCase()) || c.keywords.some((kw) => haystack.includes(kw))) {
-      matchedCorridor = c;
-      break;
-    }
-  }
-
-  const category = isVip
-    ? 'VIP MOVEMENT'
-    : isBlock
-      ? 'ROAD BLOCK'
-      : isDiversion
-        ? 'DIVERSION'
-        : 'SLOW TRAFFIC';
-
-  return {
-    category,
-    urgent: isVip || isBlock,
-    corridorName: matchedCorridor ? matchedCorridor.name : 'Rawalpindi / Islamabad',
-    alternate: matchedCorridor
-      ? matchedCorridor.alternate
-      : 'Check ITP FM 92.4 / CTP Rawalpindi RASTA FM 88.6 for diversions',
-    title: item.title,
-    source: item.source,
-    link: item.link,
-    publishedAt: item.publishedAt,
-  };
-}
-
-async function scanOpenRssFeeds() {
-  const feeds = [...PUBLIC_RSS_FEEDS];
-  if (CUSTOM_RSS_FEEDS) {
-    for (const raw of CUSTOM_RSS_FEEDS.split(',')) {
-      const safe = validatePublicHttpsUrl(raw);
-      if (safe) {
-        feeds.push({ label: new URL(safe).hostname, url: safe });
-      }
-    }
-  }
-
-  const seenTitles = new Set();
-  const matchedAlerts = [];
-
-  await Promise.all(
-    feeds.map(async (feed) => {
-      try {
-        const res = await fetch(feed.url, {
-          headers: {
-            'User-Agent': 'rwp-isb-traffic-monitor/1.0 (+https://github.com/rehanbabar17-art/rwp-isb-traffic-monitor)',
-            Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
-          },
-          signal: AbortSignal.timeout(12000),
-        });
-        if (!res.ok) return;
-        const xml = await res.text();
-        const items = parseRssXml(xml, feed.label);
-        for (const item of items) {
-          const normKey = item.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 72);
-          if (seenTitles.has(normKey)) continue;
-          const classified = classifyRssItem(item);
-          if (classified) {
-            seenTitles.add(normKey);
-            matchedAlerts.push(classified);
-          }
-        }
-      } catch (err) {
-        console.warn(`[RSS] Failed fetching ${feed.label}:`, err.message);
-      }
-    })
-  );
-
-  matchedAlerts.sort((a, b) => {
-    if (a.urgent !== b.urgent) return a.urgent ? -1 : 1;
-    const tA = a.publishedAt ? Date.parse(a.publishedAt) : 0;
-    const tB = b.publishedAt ? Date.parse(b.publishedAt) : 0;
-    return tB - tA;
-  });
-
-  console.log(`[RSS] Checked ${feeds.length} open feeds -> ${matchedAlerts.length} recent Twin Cities alerts.`);
-  return matchedAlerts.slice(0, 6);
-}
-
-/**
- * TomTom Bidirectional Routing API v1 (`calculateRoute` with `traffic=true` & `computeTravelTimeFor=all`)
- * Runs on EVERY 15-minute cycle (24/7):
- * Uses a single round-trip request (`Origin -> Destination -> Origin`) per corridor to inspect BOTH directions:
- *   - `routes[0].legs[0].summary`: Outbound A -> B (`travelTimeInSeconds` vs `noTrafficTravelTimeInSeconds`)
- *   - `routes[0].legs[1].summary`: Inbound B -> A (`travelTimeInSeconds` vs `noTrafficTravelTimeInSeconds`)
- * Consumes only 8 calls/run × 96 runs/day (every 15 mins 24/7) = 768 calls/day, well inside TomTom's 2,500/day free tier.
- */
-async function probeTomTomBidirectional() {
-  if (!TOMTOM_API_KEY) return { findings: [], legMetrics: {} };
-
-  const findings = [];
-  const legMetrics = {};
-
-  for (const corridor of CORRIDORS) {
-    try {
-      const o = corridor.originCoords;
-      const d = corridor.destinationCoords;
-      const locations = `${o.lat},${o.lng}:${d.lat},${d.lng}:${o.lat},${o.lng}`;
-      const url = `https://api.tomtom.com/routing/1/calculateRoute/${locations}/json?traffic=true&computeTravelTimeFor=all&routeType=fastest&travelMode=car&key=${encodeURIComponent(TOMTOM_API_KEY)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
-      if (!res.ok) {
-        const errBody = (await res.text()).slice(0, 160);
-        console.warn(`[TomTom Route] ${corridor.name} HTTP ${res.status}: ${errBody}`);
-        if (res.status === 401 || res.status === 403 || res.status === 429) {
-          return { findings, legMetrics };
-        }
-        continue;
-      }
-      const data = await res.json();
-      const legs = data?.routes?.[0]?.legs || [];
-      if (legs.length === 0) continue;
-
-      const directions = [
-        { key: `${corridor.id}::forward`, label: corridor.forwardLabel, leg: legs[0] },
-        { key: `${corridor.id}::reverse`, label: corridor.reverseLabel, leg: legs[1] },
-      ];
-
-      for (const dir of directions) {
-        const s = dir.leg?.summary;
-        if (!s) continue;
-        const liveSec = Number(s.travelTimeInSeconds || 0);
-        const baseSec = Number(
-          s.noTrafficTravelTimeInSeconds || s.historicTrafficTravelTimeInSeconds || liveSec
-        );
-        const delaySec = Math.max(0, Number(s.trafficDelayInSeconds || liveSec - baseSec));
-        const delayPct =
-          baseSec > 0 ? Math.max(0, Math.round(((liveSec - baseSec) / baseSec) * 100)) : 0;
-        const liveMin = Math.max(1, Math.round(liveSec / 60));
-        const baseMin = Math.max(1, Math.round(baseSec / 60));
-
-        console.log(
-          `[TomTom Route] ${corridor.name} [${dir.label}]: ${liveMin}m live vs ${baseMin}m free-flow (+${delayPct}%, delay=${delaySec}s)`
-        );
-
-        legMetrics[dir.key] = {
-          key: dir.key,
-          corridorId: corridor.id,
-          corridorName: corridor.name,
-          directionLabel: dir.label,
-          delayPct,
-          delaySec,
-          liveMin,
-          baseMin,
-          closed: false,
-          source: 'TomTom',
-          alternate: corridor.alternate,
-        };
-
-        if (delayPct > DELAY_THRESHOLD_PCT) {
-          findings.push({
-            key: dir.key,
-            corridor: `${corridor.name} (${dir.label})`,
-            urgent: delayPct >= 35,
-            severity:
-              delayPct >= 50
-                ? 'SEVERE CONGESTION'
-                : delayPct >= 20
-                  ? 'HEAVY TRAFFIC'
-                  : 'MODERATE DELAY',
-            detail: `${liveMin} min live vs ${baseMin} min normal (+${delayPct}% delay via TomTom). Alt: ${corridor.alternate}`,
-          });
-        }
-      }
-    } catch (err) {
-      console.warn(`[TomTom Route] Error on ${corridor.name}:`, err.message);
-    }
-    // Pace at ~3.5 req/sec to stay below TomTom Free Tier's 5 QPS burst rate limit
-    await new Promise((r) => setTimeout(r, 260));
-  }
-
-  return { findings, legMetrics };
-}
-
 function parseSeconds(str) {
   if (!str) return null;
   const m = /^(\d+(?:\.\d+)?)s$/.exec(String(str).trim());
@@ -513,13 +226,10 @@ function parseSeconds(str) {
  * 24/7 Free-Tier Google Maps Routes API v2 Single-Call Multi-Waypoint Batching:
  * - Google's `Routes: Compute Routes Pro` (`TRAFFIC_AWARE`) allows up to 25 intermediate waypoints
  *   in a SINGLE `computeRoutes` request and includes 5,000 FREE requests per month.
- * - By chaining all 8 bidirectional corridors into 1 single multi-waypoint request
- *   (1 origin + 22 intermediate stopovers + 1 destination = 23 legs total):
- *     For each corridor i (0..7):
- *       - `legs[i * 3]`     = Corridor i Outbound (A -> B)
- *       - `legs[i * 3 + 1]` = Corridor i Inbound  (B -> A)
- *       - `legs[i * 3 + 2]` = Transition hop to Corridor i+1 (ignored)
- * - This checks ALL 8 CORRIDORS IN BOTH DIRECTIONS (16 directional legs) in just 1 API call per run!
+ * - By chaining all 9 bidirectional corridors (including Rawal Road Rawalpindi) into 1 single
+ *   multi-waypoint request and omitting redundant 0-meter connector hops where adjacent corridors
+ *   share an origin junction (Old Airport Road & Rawal Road share Chaklala / Rawal Rd Turn),
+ *   all 9 corridors × 2 directions = 18 directional legs use 24 intermediate waypoints (<= 25 limit).
  * - Even running 24/7 every 15 minutes (peak AND off-peak, 96 runs/day):
  *     96 runs/day × 1 call/run × 30 days = 2,880 calls/month (only 57% of the 5,000/month free tier!).
  */
@@ -574,66 +284,70 @@ async function probeGoogleRoutesBidirectional() {
   const findings = [];
   const legMetrics = {};
 
-  // Build 1 single batched request covering all 8 corridors in both directions (22 intermediates <= 25 limit)
+  // Build 1 single batched waypoint sequence covering all 9 corridors in both directions (24 intermediates <= 25 limit)
+  const allWaypoints = [CORRIDORS[0].originCoords];
+  const corridorLegMap = [];
+  let legCounter = 0;
+
+  for (let i = 0; i < CORRIDORS.length; i++) {
+    const c = CORRIDORS[i];
+    const currentPos = allWaypoints[allWaypoints.length - 1];
+    const sameOrigin =
+      Math.abs(currentPos.lat - c.originCoords.lat) < 0.0005 &&
+      Math.abs(currentPos.lng - c.originCoords.lng) < 0.0005;
+
+    if (!sameOrigin) {
+      allWaypoints.push(c.originCoords);
+      legCounter += 1; // Connector hop to c.originCoords (ignored)
+    }
+
+    // Outbound leg: c.originCoords -> c.destinationCoords
+    allWaypoints.push(c.destinationCoords);
+    const forwardLegIdx = legCounter;
+    legCounter += 1;
+
+    // Inbound leg: c.destinationCoords -> c.originCoords
+    allWaypoints.push(c.originCoords);
+    const reverseLegIdx = legCounter;
+    legCounter += 1;
+
+    corridorLegMap.push({ corridor: c, forwardLegIdx, reverseLegIdx });
+  }
+
+  const originPt = allWaypoints[0];
+  const destinationPt = allWaypoints[allWaypoints.length - 1];
+  const intermediatePts = allWaypoints.slice(1, -1);
+
   const originWaypoint = {
     location: {
       latLng: {
-        latitude: CORRIDORS[0].originCoords.lat,
-        longitude: CORRIDORS[0].originCoords.lng,
+        latitude: originPt.lat,
+        longitude: originPt.lng,
       },
     },
   };
 
-  const intermediates = [];
-  for (let i = 0; i < CORRIDORS.length; i++) {
-    const c = CORRIDORS[i];
-    // 1. Outbound target (A_i -> B_i is legs[i * 3])
-    intermediates.push({
-      location: {
-        latLng: {
-          latitude: c.destinationCoords.lat,
-          longitude: c.destinationCoords.lng,
-        },
+  const intermediates = intermediatePts.map((pt) => ({
+    location: {
+      latLng: {
+        latitude: pt.lat,
+        longitude: pt.lng,
       },
-      vehicleStopover: true,
-    });
-    // 2. Inbound return to A_i (B_i -> A_i is legs[i * 3 + 1]), except for the last corridor where A_7 is destination
-    if (i < CORRIDORS.length - 1) {
-      intermediates.push({
-        location: {
-          latLng: {
-            latitude: c.originCoords.lat,
-            longitude: c.originCoords.lng,
-          },
-        },
-        vehicleStopover: true,
-      });
-      // 3. Hop to next corridor's origin A_{i+1} (legs[i * 3 + 2], ignored)
-      const nextC = CORRIDORS[i + 1];
-      intermediates.push({
-        location: {
-          latLng: {
-            latitude: nextC.originCoords.lat,
-            longitude: nextC.originCoords.lng,
-          },
-        },
-        vehicleStopover: true,
-      });
-    }
-  }
+    },
+    vehicleStopover: true,
+  }));
 
-  const lastCorridor = CORRIDORS[CORRIDORS.length - 1];
   const destinationWaypoint = {
     location: {
       latLng: {
-        latitude: lastCorridor.originCoords.lat,
-        longitude: lastCorridor.originCoords.lng,
+        latitude: destinationPt.lat,
+        longitude: destinationPt.lng,
       },
     },
   };
 
   console.log(
-    `[Google Routes] Running 24/7 single-call batched probe (1 API call for all ${CORRIDORS.length} corridors × 2 directions = 16 legs; 2,880 calls/mo < 5,000 free cap)`
+    `[Google Routes] Running 24/7 single-call batched probe (1 API call for all ${CORRIDORS.length} corridors × 2 directions = ${CORRIDORS.length * 2} legs, ${intermediates.length} intermediates; 2,880 calls/mo < 5,000 free cap)`
   );
 
   try {
@@ -661,17 +375,14 @@ async function probeGoogleRoutesBidirectional() {
     const data = await res.json();
     const legs = data?.routes?.[0]?.legs || [];
 
-    if (res.ok && legs.length >= CORRIDORS.length * 3 - 1) {
-      for (let i = 0; i < CORRIDORS.length; i++) {
-        const corridor = CORRIDORS[i];
-        const forwardLeg = legs[i * 3];
-        const reverseLeg = legs[i * 3 + 1];
-
+    if (res.ok && legs.length >= legCounter) {
+      for (const entry of corridorLegMap) {
+        const { corridor, forwardLegIdx, reverseLegIdx } = entry;
         recordGoogleLegMetric(
           corridor,
           `${corridor.id}::forward`,
           corridor.forwardLabel,
-          forwardLeg,
+          legs[forwardLegIdx],
           legMetrics,
           findings
         );
@@ -679,7 +390,7 @@ async function probeGoogleRoutesBidirectional() {
           corridor,
           `${corridor.id}::reverse`,
           corridor.reverseLabel,
-          reverseLeg,
+          legs[reverseLegIdx],
           legMetrics,
           findings
         );
@@ -1092,7 +803,6 @@ function loadState() {
         lastHash: parsed.lastHash || '',
         lastDispatchedAt: parsed.lastDispatchedAt || null,
         seenTweetIds: Array.isArray(parsed.seenTweetIds) ? parsed.seenTweetIds : [],
-        seenRssIds: Array.isArray(parsed.seenRssIds) ? parsed.seenRssIds : [],
         lastTweetSyncAt: parsed.lastTweetSyncAt || null,
         activeCongestions:
           parsed.activeCongestions && typeof parsed.activeCongestions === 'object'
@@ -1107,7 +817,6 @@ function loadState() {
     lastHash: '',
     lastDispatchedAt: null,
     seenTweetIds: [],
-    seenRssIds: [],
     lastTweetSyncAt: null,
     activeCongestions: {},
   };
@@ -1169,7 +878,7 @@ async function main() {
     `=== Twin Cities 24/7 Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
   );
   console.log(
-    `Providers active: Google Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? 'ON — 1 call/run = 2,880/mo < 5,000 free cap' : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON), Open RSS/News Feeds (ON) | Delay Alert Threshold: >${DELAY_THRESHOLD_PCT}% (separate per-route notifications)`
+    `Sources active: Google Maps Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? `ON — 1 call/run across ${CORRIDORS.length} corridors (18 legs) = 2,880/mo < 5,000 free cap` : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON) | Delay Alert Threshold: >${DELAY_THRESHOLD_PCT}% (separate per-route notifications)`
   );
 
   const prev = loadState();
@@ -1180,16 +889,15 @@ async function main() {
   if (SEND_TEST) {
     await publishNtfy({
       title: 'Twin Cities Traffic & @shaheryarhassan X Watch — Active',
-      message: `Test alert from your standalone GitHub Actions monitor (checking @shaheryarhassan tweets + 24/7 single-call batched Google Routes across all 8 Rawalpindi/Islamabad corridors in both directions with >${DELAY_THRESHOLD_PCT}% delay & separate per-route ntfy notifications).`,
+      message: `Test alert from your standalone GitHub Actions monitor (following @shaheryarhassan X updates + 24/7 single-call batched Google Maps Routes across all ${CORRIDORS.length} Rawalpindi/Islamabad corridors in both directions with >${DELAY_THRESHOLD_PCT}% delay & separate per-route ntfy notifications).`,
       priority: 3,
       tags: ['white_check_mark', 'car'],
     });
     return;
   }
 
-  const [tweetSentCount, rssAlerts, googleResult] = await Promise.all([
+  const [tweetSentCount, googleResult] = await Promise.all([
     processUserTweetsAndNotify(prev, X_TARGET_USER),
-    scanOpenRssFeeds(),
     probeGoogleRoutesBidirectional(),
   ]);
 
@@ -1331,43 +1039,13 @@ async function main() {
     console.log(`[ntfy] Sent separate route congestion alert for ${f.corridor} (+${f.delayPct}%)`);
   }
 
-  // 3. Send a SEPARATE ntfy notification for any new RSS roadblock / traffic police advisory
-  const seenRssSet = new Set(Array.isArray(prev.seenRssIds) ? prev.seenRssIds : []);
-  let rssSentCount = 0;
-  for (const a of rssAlerts) {
-    const rssKey = crypto.createHash('sha1').update(`${a.corridorId}:${a.title}`).digest('hex').slice(0, 16);
-    if (seenRssSet.has(rssKey)) continue;
-    seenRssSet.add(rssKey);
-
-    const rssBody = [
-      `Route: ${a.corridorName}`,
-      `Category: ${a.category}`,
-      `Advisory: ${a.title}`,
-      `Source: ${a.source}`,
-      a.link ? `Link: ${a.link}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    await publishNtfy({
-      title: `[${a.category}] ${a.corridorName} — Traffic Advisory`,
-      message: rssBody,
-      priority: a.urgent ? 5 : 4,
-      tags: a.urgent ? ['rotating_light', 'no_entry'] : ['warning', 'newspaper'],
-      clickUrl: a.link || '',
-    });
-    rssSentCount += 1;
-    console.log(`[ntfy] Sent separate RSS advisory alert for ${a.corridorName}: ${a.title}`);
-  }
-  prev.seenRssIds = Array.from(seenRssSet).slice(-300);
-
-  if (newlyOrWorsenedCongested.length > 0 || clearedCongestions.length > 0 || rssSentCount > 0) {
+  if (newlyOrWorsenedCongested.length > 0 || clearedCongestions.length > 0) {
     prev.lastDispatchedAt = nowIso;
   }
 
   saveState(prev);
   console.log(
-    `Run complete: ${newlyOrWorsenedCongested.length} separate route delay alert(s) sent, ${clearedCongestions.length} separate route cleared alert(s) sent, ${rssSentCount} RSS advisory alert(s) sent, ${tweetSentCount} @${X_TARGET_USER} tweet(s) sent (active congested legs >${DELAY_THRESHOLD_PCT}%: ${currentlyCongestedAll.length}).`
+    `Run complete: ${newlyOrWorsenedCongested.length} separate route delay alert(s) sent, ${clearedCongestions.length} separate route cleared alert(s) sent, ${tweetSentCount} @${X_TARGET_USER} tweet(s) sent (active congested legs >${DELAY_THRESHOLD_PCT}%: ${currentlyCongestedAll.length}).`
   );
 }
 

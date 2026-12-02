@@ -64,11 +64,10 @@ export function IntelPanel({
       <div className="flex flex-col justify-between gap-4 border border-slate-200 bg-white p-5 sm:flex-row sm:items-center">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">
-            Open Traffic Police, CAOTG & News Feed Scanner
+            @shaheryarhassan (Shehryar Hassan / #CAOTG) Live X Feed
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Zero-key live RSS aggregator monitoring Google News Pakistan queries (CAOTG, ITP FM 92.4,
-            CTP Rawalpindi RASTA FM 88.6), Dawn, Geo News, Express Tribune, and any custom RSS bridges.
+            Follows @shaheryarhassan on X via x-tweet-fetcher (Nitter / Browser Snapshot + FxTwitter hydration) alongside Google Maps Routes API v2 across all 9 Twin Cities corridors.
           </p>
         </div>
         <button
@@ -78,7 +77,7 @@ export function IntelPanel({
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap shrink-0"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
-          {scanning ? 'Scanning Live Sources...' : 'Scan CAOTG, X & ITP/CTP'}
+          {scanning ? 'Syncing @shaheryarhassan...' : 'Fetch @shaheryarhassan X Updates'}
         </button>
       </div>
 
@@ -123,11 +122,10 @@ export function IntelPanel({
         <div className="border border-slate-200 bg-white p-10 text-center">
           <Radio className="mx-auto h-7 w-7 text-slate-400" />
           <h3 className="mt-3 text-base font-semibold text-slate-900">
-            No live intelligence scan executed yet
+            No @shaheryarhassan X timeline scan executed yet
           </h3>
           <p className="mx-auto mt-1.5 max-w-lg text-sm text-slate-600">
-            Run a live grounded search to pull current Rawalpindi and Islamabad roadblock, protest,
-            and VIP convoy advisories from CAOTG, ITP FM 92.4, CTP Rawalpindi, X, Facebook, and local news.
+            Pull the latest posts from @shaheryarhassan (#ChampAlertsOnTheGo / #CAOTG) via x-tweet-fetcher.
           </p>
           <button
             type="button"
@@ -135,21 +133,21 @@ export function IntelPanel({
             className="mt-5 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Run First Live Scan
+            Fetch @shaheryarhassan Posts
           </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="space-y-4 lg:col-span-2">
             <div className="border border-slate-200 bg-white p-5">
-              <div className="text-xs font-semibold text-slate-500">Twin Cities Situation Brief</div>
+              <div className="text-xs font-semibold text-slate-500">@shaheryarhassan Timeline Summary</div>
               <p className="mt-2 text-sm leading-relaxed text-slate-800">{intel.summary}</p>
             </div>
 
             <div className="border border-slate-200 bg-white">
               <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Corridor Advisories ({filteredAlerts.length})
+                  @shaheryarhassan X Posts ({filteredAlerts.length})
                 </h3>
                 <span className="text-xs text-slate-500">
                   Click Draft Alert to dispatch to ntfy commuters
@@ -158,7 +156,7 @@ export function IntelPanel({
 
               {filteredAlerts.length === 0 ? (
                 <div className="px-5 py-8 text-sm text-slate-600">
-                  No advisories match this category from the latest live search.
+                  No posts match this category from the latest @shaheryarhassan scan.
                 </div>
               ) : (
                 <div className="divide-y divide-slate-200">
@@ -226,12 +224,12 @@ export function IntelPanel({
             <div className="border border-slate-200 bg-white">
               <div className="border-b border-slate-200 px-5 py-3.5">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Verified Search Sources ({intel.sources.length})
+                  Direct X Post Links ({intel.sources.length})
                 </h3>
               </div>
               {intel.sources.length === 0 ? (
                 <div className="p-5 text-xs text-slate-500">
-                  No external web citations returned for this query window.
+                  No recent X posts returned in this window.
                 </div>
               ) : (
                 <ul className="divide-y divide-slate-200">
@@ -255,23 +253,15 @@ export function IntelPanel({
             </div>
 
             <div className="border border-slate-200 bg-white p-5">
-              <h3 className="text-sm font-semibold text-slate-900">Monitored Local Channels</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Active Tracking Sources Only</h3>
               <dl className="mt-3 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <dt className="font-medium text-slate-800">CAOTG (Champ Alerts On The Go)</dt>
-                  <dd className="text-slate-500">Facebook / X Community</dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <dt className="font-medium text-slate-800">Islamabad Traffic Police</dt>
-                  <dd className="font-mono text-slate-500">FM 92.4 / ICT Police</dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <dt className="font-medium text-slate-800">City Traffic Police Rawalpindi</dt>
-                  <dd className="font-mono text-slate-500">RASTA FM 88.6</dd>
+                  <dt className="font-medium text-slate-800">Google Maps Routes API v2</dt>
+                  <dd className="font-mono text-slate-500">9 Corridors × 2 Directions</dd>
                 </div>
                 <div className="flex items-center justify-between">
-                  <dt className="font-medium text-slate-800">National News Desks</dt>
-                  <dd className="text-slate-500">Dawn / Geo / ARY / Tribune</dd>
+                  <dt className="font-medium text-slate-800">Shehryar Hassan (#CAOTG)</dt>
+                  <dd className="font-mono text-slate-500">x.com/shaheryarhassan</dd>
                 </div>
               </dl>
             </div>

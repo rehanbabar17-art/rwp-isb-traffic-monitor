@@ -28,8 +28,8 @@ import {
 type WorkspaceTab = 'map' | 'intel' | 'ntfy' | 'github';
 
 const TAB_META: Array<{ id: WorkspaceTab; label: string; breadcrumb: string }> = [
-  { id: 'map', label: 'Live Map & Corridors', breadcrumb: 'Live Map & Corridors' },
-  { id: 'intel', label: 'Social & VIP Intel', breadcrumb: 'CAOTG, ITP & Social Intel' },
+  { id: 'map', label: 'Live Map & Corridors (9)', breadcrumb: 'Live Map & Corridors' },
+  { id: 'intel', label: '@shaheryarhassan X Feed', breadcrumb: '@shaheryarhassan (#CAOTG) X Feed' },
   { id: 'ntfy', label: 'ntfy Commuter Alerts', breadcrumb: 'ntfy Commuter Alerts' },
   { id: 'github', label: 'GitHub Automation', breadcrumb: 'GitHub Actions Repo' },
 ];
@@ -53,7 +53,7 @@ export default function App() {
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
   const [selectedCorridorId, setSelectedCorridorId] = useState<string | null>(
-    FOCUS_CORRIDORS[2].id // Islamabad Highway
+    'islamabad-highway'
   );
   const [telemetryById, setTelemetryById] = useState<Record<string, CorridorTelemetry>>({});
   const [probingAll, setProbingAll] = useState(false);
@@ -66,7 +66,7 @@ export default function App() {
 
   const [ntfyServer, setNtfyServer] = useState('https://ntfy.sh');
   const [ntfyTopic, setNtfyTopic] = useState('');
-  const [delayThresholdPct, setDelayThresholdPct] = useState(35);
+  const [delayThresholdPct, setDelayThresholdPct] = useState(10);
   const [githubRepoUrl, setGithubRepoUrl] = useState(
     'https://github.com/rehanbabar17-art/rwp-isb-traffic-monitor'
   );
