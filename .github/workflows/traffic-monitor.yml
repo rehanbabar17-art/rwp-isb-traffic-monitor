@@ -16,6 +16,11 @@ on:
         required: false
         default: 'false'
         type: boolean
+      force_google_probe:
+        description: 'Force Google Maps Routes API probe outside peak PKT commute hours'
+        required: false
+        default: 'false'
+        type: boolean
 
 permissions:
   contents: read
@@ -54,4 +59,5 @@ jobs:
           ALERT_MAX_AGE_HOURS: ${{ vars.ALERT_MAX_AGE_HOURS || '12' }}
           SEND_TEST: ${{ inputs.send_test || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          FORCE_GOOGLE_PROBE: ${{ inputs.force_google_probe || 'false' }}
         run: node scripts/monitor.mjs

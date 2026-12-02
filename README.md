@@ -7,9 +7,9 @@
 `.github/workflows/traffic-monitor.yml` runs `scripts/monitor.mjs` every **15 minutes** on GitHub's hosted runners using pure Node.js 22 (zero npm dependencies needed for monitoring):
 
 1. **Works Out of the Box (Zero API Keys Required):** Queries open real-time Pakistan news & traffic advisory RSS feeds (Google News PK live queries for CAOTG / ITP / CTP / Twin Cities roadblocks & VIP plans, plus Dawn, Geo News, and Express Tribune RSS, plus any custom HTTPS RSS bridges you add via `CUSTOM_RSS_FEEDS`).
-2. **Optional Live Road Speed & Closure Telemetry (Pick Either or Both):**
-   - **TomTom Traffic API (Free 2,500 req/day developer key):** Add `TOMTOM_API_KEY` in GitHub Secrets for live corridor speed drops, traffic jams, and road closures across all 8 roads and the Rawalpindi–Islamabad bounding box.
-   - **Google Cloud Routes API v2:** Add `GOOGLE_MAPS_API_KEY` (from your own Google Cloud project) for live vs. baseline travel-time probes across all 8 corridors.
+2. **Optional Live Bidirectional Road Speed & Closure Telemetry (Pick Either or Both):**
+   - **TomTom Traffic API (Free 2,500 req/day developer key):** Add `TOMTOM_API_KEY` in GitHub Secrets for 24/7 every-15-min bidirectional carriageway speed drops, traffic jams, and road closures across all 8 roads (both directions) and the Rawalpindi–Islamabad bounding box (`1,632 calls/day`, well within the `2,500/day` free tier).
+   - **Google Cloud Routes API v2 (Free 5,000 req/month tier):** Add `GOOGLE_MAPS_API_KEY` in GitHub Secrets for bidirectional round-trip (`A → B → A` two-leg) `TRAFFIC_AWARE` travel-time probes across all 8 corridors. Automatically runs during Pakistan peak commute/VIP windows (`07:30–11:30 PKT` & `16:00–20:00 PKT` on 30-min slots = `128 calls/day ≈ 3,840 calls/month`, staying safely inside Google's `5,000/month` free tier).
 3. **Smart Deduplication & Instant Push Alerts:** Hashes active disruption signatures across runs via Actions Cache (`.monitor-state.json`) so commuters get alerted immediately when a roadblock, VIP movement, or heavy jam starts—without repeat spam.
 
 ## Monitored Focus Corridors

@@ -208,9 +208,15 @@ async function probeSingleCorridor(
   const endpoint = 'https://routes.googleapis.com/directions/v2:computeRoutes';
   const body = {
     origin: { address: corridor.originAddress },
-    destination: { address: corridor.destinationAddress },
+    intermediates: [
+      {
+        address: corridor.destinationAddress,
+        vehicleStopover: true,
+      },
+    ],
+    destination: { address: corridor.originAddress },
     travelMode: 'DRIVE',
-    routingPreference: 'TRAFFIC_AWARE_OPTIMAL',
+    routingPreference: 'TRAFFIC_AWARE',
     extraComputations: ['TRAFFIC_ON_POLYLINE'],
     languageCode: 'en-US',
     regionCode: 'PK',
@@ -224,7 +230,7 @@ async function probeSingleCorridor(
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': apiKey,
         'X-Goog-FieldMask':
-          'routes.duration,routes.staticDuration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.startLocation,routes.legs.endLocation,routes.travelAdvisory.speedReadingIntervals',
+          'routes.duration,routes.staticDuration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters,routes.legs.startLocation,routes.legs.endLocation,routes.travelAdvisory.speedReadingIntervals',
         'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
       },
       body: JSON.stringify(body),
@@ -238,6 +244,9 @@ async function probeSingleCorridor(
         distanceMeters?: number;
         polyline?: { encodedPolyline?: string };
         legs?: Array<{
+          duration?: string;
+          staticDuration?: string;
+          distanceMeters?: number;
           startLocation?: { latLng?: { latitude: number; longitude: number } };
           endLocation?: { latLng?: { latitude: number; longitude: number } };
         }>;
@@ -293,20 +302,34 @@ async function probeSingleCorridor(
       return { telemetry, quotaExceeded: false };
     }
 
-    const liveDurationSeconds = parseDurationSeconds(route.duration);
-    const staticDurationSeconds = parseDurationSeconds(route.staticDuration);
-    const { delaySeconds, delayPercent, status } = classifyDelay(
-      liveDurationSeconds,
-      staticDurationSeconds
-    );
-    const leg = route.legs?.[0];
-    const startLatLng = leg?.startLocation?.latLng;
-    const endLatLng = leg?.endLocation?.latLng;
+    const fwdLeg = route.legs?.[0];
+    const revLeg = route.legs?.[1];
+    const fwdLive = parseDurationSeconds(fwdLeg?.duration ?? route.duration);
+    const fwdStatic = parseDurationSeconds(fwdLeg?.staticDuration ?? route.staticDuration);
+    const revLive = parseDurationSeconds(revLeg?.duration);
+    const revStatic = parseDurationSeconds(revLeg?.staticDuration);
+
+    const fwdClass = classifyDelay(fwdLive, fwdStatic);
+    const revClass = classifyDelay(revLive, revStatic);
+
+    // Report the worse direction so one-way closures/jams are immediately highlighted
+    const useReverse =
+      (revClass.delayPercent ?? -1) > (fwdClass.delayPercent ?? -1);
+    const liveDurationSeconds = useReverse ? revLive : fwdLive;
+    const staticDurationSeconds = useReverse ? revStatic : fwdStatic;
+    const { delaySeconds, delayPercent, status } = useReverse ? revClass : fwdClass;
+
+    const startLatLng = fwdLeg?.startLocation?.latLng;
+    const endLatLng = fwdLeg?.endLocation?.latLng;
+    const dirNote =
+      fwdClass.delayPercent !== null && revClass.delayPercent !== null
+        ? `Outbound +${fwdClass.delayPercent}% · Inbound +${revClass.delayPercent}%`
+        : summarizeSpeedIntervals(route.travelAdvisory?.speedReadingIntervals);
 
     const telemetry: CorridorTelemetry = {
       corridorId: corridor.id,
       status,
-      distanceMeters: route.distanceMeters ?? null,
+      distanceMeters: fwdLeg?.distanceMeters ?? route.distanceMeters ?? null,
       liveDurationSeconds,
       staticDurationSeconds,
       delaySeconds,
@@ -316,7 +339,7 @@ async function probeSingleCorridor(
         ? { lat: startLatLng.latitude, lng: startLatLng.longitude }
         : null,
       endLocation: endLatLng ? { lat: endLatLng.latitude, lng: endLatLng.longitude } : null,
-      speedSummary: summarizeSpeedIntervals(route.travelAdvisory?.speedReadingIntervals),
+      speedSummary: dirNote,
       probedAt: new Date().toISOString(),
     };
 

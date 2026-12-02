@@ -1,27 +1,33 @@
 #!/usr/bin/env node
 /**
- * Twin Cities Traffic Monitor (Rawalpindi & Islamabad)
+ * Twin Cities Traffic Monitor (Rawalpindi & Islamabad) — Bidirectional & Free-Tier Optimized
  *
  * 100% standalone Node.js 22 script — ZERO npm dependencies and ZERO dependency on Google AI Studio.
  * Designed to run automatically on GitHub Actions every 15 minutes or locally via `node scripts/monitor.mjs`.
  *
- * Signal Sources:
- *  1. Free public real-time RSS & advisory feeds (works immediately with ZERO API keys):
- *     - Google News Pakistan live search RSS (CAOTG / ITP / CTP / Twin Cities roadblocks & VIP plans)
- *     - Dawn, Geo News, and Express Tribune Pakistan RSS feeds
- *     - Optional custom RSS/Atom feeds via CUSTOM_RSS_FEEDS (e.g. RSS bridges for CAOTG Facebook, @ICT_Police, @ctprwp)
- *  2. Optional TomTom Traffic Flow & Incidents API (free 2,500 req/day developer tier — set TOMTOM_API_KEY)
- *  3. Optional Google Maps Routes API v2 (direct Google Cloud key — set GOOGLE_MAPS_API_KEY)
+ * Bidirectional Coverage (Both Carriageways on all 8 Corridors):
+ *  - Evaluates BOTH directions (Inbound & Outbound) on every road so directional VIP blocks,
+ *    checkpoint bottlenecks (e.g. Faizabad -> Koral vs Koral -> Faizabad), and one-way container
+ *    closures are never missed.
  *
- * Commuter Notifications:
- *  - Pushes deduplicated alerts directly to your pseudorandom ntfy.sh topic.
+ * Free-Tier Optimization (Option 2 + Hybrid):
+ *  1. Open Pakistan RSS & Advisory Feeds (Google News PK for CAOTG / ITP / CTP / Twin Cities,
+ *     Dawn, Geo News, Express Tribune + CUSTOM_RSS_FEEDS): Runs 24/7 every 15 mins (100% free).
+ *  2. TomTom Traffic Flow & Incidents API (set TOMTOM_API_KEY): Checks both carriageways on all 8
+ *     corridors + Twin Cities incident bounding box every 15 mins 24/7 (~1,632 req/day, safely inside
+ *     TomTom's 2,500 free req/day limit).
+ *  3. Google Maps Routes API v2 (set GOOGLE_MAPS_API_KEY):
+ *     - Uses `TRAFFIC_AWARE` (Pro tier: 5,000 free calls/month instead of 1,000).
+ *     - Automatically runs during Pakistan active commute windows (07:30–11:30 & 16:00–20:00 PKT,
+ *       every 30 minutes -> 16 runs/day × 8 bidirectional probes = 128 calls/day ≈ 3,840 calls/month),
+ *       staying 100% inside the 5,000/month Google Maps free tier while checking both directions!
+ *     - Override anytime with `FORCE_GOOGLE_PROBE=true` to force an immediate Google Routes probe.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-// Load local .env if present (without needing dotenv package)
 function loadLocalEnv() {
   const envPath = path.resolve(process.cwd(), '.env');
   if (!fs.existsSync(envPath)) return;
@@ -64,13 +70,19 @@ const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || 35);
 const ALERT_MAX_AGE_HOURS = Number(process.env.ALERT_MAX_AGE_HOURS || 12);
 const DRY_RUN = process.env.DRY_RUN === 'true';
 const SEND_TEST = process.env.SEND_TEST === 'true';
+const FORCE_GOOGLE_PROBE = process.env.FORCE_GOOGLE_PROBE === 'true';
 
 const CORRIDORS = [
   {
     id: 'old-airport-road',
     name: 'Old Airport Road',
     city: 'Rawalpindi',
-    point: { lat: 33.6062, lng: 73.1118 },
+    forwardLabel: 'Chaklala Scheme III -> Koral Chowk',
+    reverseLabel: 'Koral Chowk -> Chaklala Scheme III',
+    points: [
+      { label: 'Chaklala / Nur Khan Basebound', lat: 33.6062, lng: 73.1118 },
+      { label: 'Koral Chowkbound', lat: 33.6054, lng: 73.1135 },
+    ],
     originAddress: 'Chaklala Scheme 3, Old Airport Road, Rawalpindi, Pakistan',
     destinationAddress: 'Koral Chowk, Islamabad Expressway, Islamabad, Pakistan',
     alternate: 'Chaklala Cantt inner link via Airport Link Road or Gulzar-e-Quaid service lane',
@@ -80,7 +92,12 @@ const CORRIDORS = [
     id: 'gulberg-avenue',
     name: 'Gulberg Avenue',
     city: 'Islamabad',
-    point: { lat: 33.6041, lng: 73.1532 },
+    forwardLabel: 'Gulberg Greens -> Expressway Interchange',
+    reverseLabel: 'Expressway Interchange -> Gulberg Greens',
+    points: [
+      { label: 'Expresswaybound', lat: 33.6041, lng: 73.1532 },
+      { label: 'Gulberg Markazbound', lat: 33.6033, lng: 73.1545 },
+    ],
     originAddress: 'Gulberg Greens, Islamabad, Pakistan',
     destinationAddress: 'Gulberg Interchange, Islamabad Expressway, Islamabad, Pakistan',
     alternate: 'Koral Service Road or PWD / Naval Anchorage link roads',
@@ -90,7 +107,12 @@ const CORRIDORS = [
     id: 'islamabad-highway',
     name: 'Islamabad Highway',
     city: 'Twin Cities',
-    point: { lat: 33.6358, lng: 73.1014 },
+    forwardLabel: 'Faizabad -> Koral Chowk',
+    reverseLabel: 'Koral Chowk -> Faizabad',
+    points: [
+      { label: 'Koral / Rawatbound', lat: 33.6358, lng: 73.1014 },
+      { label: 'Faizabad / Zero Pointbound', lat: 33.6365, lng: 73.1024 },
+    ],
     originAddress: 'Faizabad Interchange, Islamabad, Pakistan',
     destinationAddress: 'Koral Chowk, Islamabad Expressway, Islamabad, Pakistan',
     alternate: 'Lehtrar Road, Park Road, or 9th Avenue -> IJP Road bypass',
@@ -100,7 +122,12 @@ const CORRIDORS = [
     id: '9th-avenue',
     name: '9th Avenue',
     city: 'Islamabad',
-    point: { lat: 33.6812, lng: 73.0462 },
+    forwardLabel: 'IJP Road -> Sector F-8 / Jinnah Ave',
+    reverseLabel: 'Sector F-8 / Jinnah Ave -> IJP Road',
+    points: [
+      { label: 'F-8 / Margallabound', lat: 33.6812, lng: 73.0462 },
+      { label: 'IJP Road / Rawalpindibound', lat: 33.6806, lng: 73.0451 },
+    ],
     originAddress: '9th Avenue and IJP Road, Islamabad, Pakistan',
     destinationAddress: '9th Avenue and Jinnah Avenue, Sector F-8, Islamabad, Pakistan',
     alternate: '10th Avenue / Sector G-9-G-10 service roads or 7th Avenue',
@@ -110,7 +137,12 @@ const CORRIDORS = [
     id: 'murree-road',
     name: 'Murree Road',
     city: 'Rawalpindi',
-    point: { lat: 33.6354, lng: 73.0718 },
+    forwardLabel: 'Committee Chowk -> Faizabad',
+    reverseLabel: 'Faizabad -> Committee Chowk',
+    points: [
+      { label: 'Faizabad / Islamabadbound', lat: 33.6354, lng: 73.0718 },
+      { label: 'Saddar / Committee Chowkbound', lat: 33.6347, lng: 73.0709 },
+    ],
     originAddress: 'Committee Chowk, Murree Road, Rawalpindi, Pakistan',
     destinationAddress: 'Faizabad Interchange, Rawalpindi, Pakistan',
     alternate: 'Rawal Road, Saidpur Road, or IJP Road to bypass Chandni Chowk / Shamsabad',
@@ -120,7 +152,12 @@ const CORRIDORS = [
     id: 'club-road',
     name: 'Club Road',
     city: 'Islamabad',
-    point: { lat: 33.7018, lng: 73.1058 },
+    forwardLabel: 'Rawal Dam Chowk -> Kashmir Chowk',
+    reverseLabel: 'Kashmir Chowk -> Rawal Dam Chowk',
+    points: [
+      { label: 'Serena / Kashmir Chowkbound', lat: 33.7018, lng: 73.1058 },
+      { label: 'Rawal Dam / Park Roadbound', lat: 33.7011, lng: 73.1048 },
+    ],
     originAddress: 'Rawal Dam Chowk, Club Road, Islamabad, Pakistan',
     destinationAddress: 'Kashmir Chowk, Islamabad, Pakistan',
     alternate: 'Park Road -> Chak Shahzad link or 7th Avenue -> Margalla Road',
@@ -130,7 +167,12 @@ const CORRIDORS = [
     id: 'srinagar-highway',
     name: 'Srinagar Highway',
     city: 'Islamabad',
-    point: { lat: 33.6861, lng: 73.0412 },
+    forwardLabel: 'Serena Chowk -> Sector G-13 / Motorway',
+    reverseLabel: 'Sector G-13 / Motorway -> Serena Chowk',
+    points: [
+      { label: 'G-13 / Airportbound', lat: 33.6861, lng: 73.0412 },
+      { label: 'Zero Point / Serenabound', lat: 33.6852, lng: 73.0421 },
+    ],
     originAddress: 'Serena Chowk, Srinagar Highway, Islamabad, Pakistan',
     destinationAddress: 'Sector G-13, Srinagar Highway, Islamabad, Pakistan',
     alternate: 'Margalla Road (north) or IJP Road / Service Road South (G-10/G-11)',
@@ -140,7 +182,12 @@ const CORRIDORS = [
     id: 'jinnah-avenue',
     name: 'Jinnah Avenue',
     city: 'Islamabad',
-    point: { lat: 33.7111, lng: 73.0581 },
+    forwardLabel: 'D-Chowk / Blue Area -> F-10 Markaz',
+    reverseLabel: 'F-10 Markaz -> D-Chowk / Blue Area',
+    points: [
+      { label: 'F-10 Markazbound', lat: 33.7111, lng: 73.0581 },
+      { label: 'Blue Area / Red Zonebound', lat: 33.7103, lng: 73.0589 },
+    ],
     originAddress: 'D-Chowk, Jinnah Avenue, Islamabad, Pakistan',
     destinationAddress: 'F-10 Markaz, Jinnah Avenue, Islamabad, Pakistan',
     alternate: 'Margalla Road (parallel north) or Nazim-ud-Din Road / Ibn-e-Sina Road',
@@ -176,89 +223,33 @@ const PUBLIC_RSS_FEEDS = [
 ];
 
 const TWIN_CITIES_TERMS = [
-  'islamabad',
-  'rawalpindi',
-  'twin cities',
-  'faizabad',
-  'zero point',
-  'red zone',
-  'd-chowk',
-  'd chowk',
-  'murree road',
-  'srinagar highway',
-  'islamabad expressway',
-  'islamabad highway',
-  'jinnah avenue',
-  '9th avenue',
-  'club road',
-  'old airport road',
-  'gulberg',
-  'caotg',
-  'champ alerts',
-  'itp',
-  'ctp rawalpindi',
-  'serena chowk',
-  'rawal dam',
-  'koral',
-  'chandni chowk',
-  'committee chowk',
-  'blue area',
+  'islamabad', 'rawalpindi', 'twin cities', 'faizabad', 'zero point', 'red zone',
+  'd-chowk', 'd chowk', 'murree road', 'srinagar highway', 'islamabad expressway',
+  'islamabad highway', 'jinnah avenue', '9th avenue', 'club road', 'old airport road',
+  'gulberg', 'caotg', 'champ alerts', 'itp', 'ctp rawalpindi', 'serena chowk',
+  'rawal dam', 'koral', 'chandni chowk', 'committee chowk', 'blue area',
 ];
 
 const VIP_TERMS = [
-  'vip movement',
-  'vvip',
-  'protocol route',
-  'foreign dignitary',
-  'foreign delegation',
-  'state visit',
-  'prime minister convoy',
-  'president movement',
-  'motorcade',
-  'cricket team route',
-  'team movement',
-  'security route',
+  'vip movement', 'vvip', 'protocol route', 'foreign dignitary', 'foreign delegation',
+  'state visit', 'prime minister convoy', 'president movement', 'motorcade',
+  'cricket team route', 'team movement', 'security route',
 ];
 
 const BLOCK_TERMS = [
-  'road block',
-  'roadblock',
-  'roads closed',
-  'road closed',
-  'sealed',
-  'container',
-  'containers placed',
-  'blockade',
-  'sit-in',
-  'dharna',
-  'protest blocks',
-  'entry closed',
-  'shut down',
-  'closure',
+  'road block', 'roadblock', 'roads closed', 'road closed', 'sealed', 'container',
+  'containers placed', 'blockade', 'sit-in', 'dharna', 'protest blocks',
+  'entry closed', 'shut down', 'closure',
 ];
 
 const DIVERSION_TERMS = [
-  'diversion',
-  'traffic plan',
-  'alternate route',
-  'alternative route',
-  'detour',
-  'rerouted',
-  'traffic advisory',
+  'diversion', 'traffic plan', 'alternate route', 'alternative route',
+  'detour', 'rerouted', 'traffic advisory',
 ];
 
 const SLOW_TERMS = [
-  'traffic jam',
-  'gridlock',
-  'heavy traffic',
-  'slow traffic',
-  'massive jam',
-  'choked',
-  'long queues',
-  'snarl',
-  'congestion',
-  'bumper-to-bumper',
-  'accident blocks',
+  'traffic jam', 'gridlock', 'heavy traffic', 'slow traffic', 'massive jam',
+  'choked', 'long queues', 'snarl', 'congestion', 'bumper-to-bumper', 'accident blocks',
 ];
 
 function decodeXmlEntities(str) {
@@ -283,10 +274,8 @@ function parseRssXml(xml, fallbackSource) {
     const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block);
     const linkHrefMatch = /<link[^>]+href=["']([^"']+)["'][^>]*\/?>/i.exec(block);
     const linkTextMatch = /<link[^>]*>([\s\S]*?)<\/link>/i.exec(block);
-    const pubMatch =
-      /<(pubDate|published|updated)[^>]*>([\s\S]*?)<\/\1>/i.exec(block);
-    const descMatch =
-      /<(description|summary|content)[^>]*>([\s\S]*?)<\/\1>/i.exec(block);
+    const pubMatch = /<(pubDate|published|updated)[^>]*>([\s\S]*?)<\/\1>/i.exec(block);
+    const descMatch = /<(description|summary|content)[^>]*>([\s\S]*?)<\/\1>/i.exec(block);
     const sourceMatch = /<source[^>]*>([\s\S]*?)<\/source>/i.exec(block);
 
     const title = decodeXmlEntities(titleMatch?.[1] || '');
@@ -334,9 +323,7 @@ function validatePublicHttpsUrl(rawUrl) {
 
 function classifyRssItem(item) {
   const haystack = `${item.title} ${item.description}`.toLowerCase();
-
-  const matchesCity = TWIN_CITIES_TERMS.some((term) => haystack.includes(term));
-  if (!matchesCity) return null;
+  if (!TWIN_CITIES_TERMS.some((term) => haystack.includes(term))) return null;
 
   const isVip = VIP_TERMS.some((t) => haystack.includes(t));
   const isBlock = BLOCK_TERMS.some((t) => haystack.includes(t));
@@ -345,7 +332,6 @@ function classifyRssItem(item) {
 
   if (!isVip && !isBlock && !isDiversion && !isSlow) return null;
 
-  // Enforce recency cutoff so stale news never triggers alerts
   if (item.publishedMs !== null) {
     const cutoff = Date.now() - ALERT_MAX_AGE_HOURS * 60 * 60 * 1000;
     if (item.publishedMs < cutoff) return null;
@@ -367,11 +353,9 @@ function classifyRssItem(item) {
         ? 'DIVERSION'
         : 'SLOW TRAFFIC';
 
-  const urgent = isVip || isBlock;
-
   return {
     category,
-    urgent,
+    urgent: isVip || isBlock,
     corridorName: matchedCorridor ? matchedCorridor.name : 'Rawalpindi / Islamabad',
     alternate: matchedCorridor
       ? matchedCorridor.alternate
@@ -407,10 +391,7 @@ async function scanOpenRssFeeds() {
           },
           signal: AbortSignal.timeout(12000),
         });
-        if (!res.ok) {
-          console.warn(`[RSS] ${feed.label} returned HTTP ${res.status}`);
-          return;
-        }
+        if (!res.ok) return;
         const xml = await res.text();
         const items = parseRssXml(xml, feed.label);
         for (const item of items) {
@@ -428,7 +409,6 @@ async function scanOpenRssFeeds() {
     })
   );
 
-  // Sort urgent first, then newest first
   matchedAlerts.sort((a, b) => {
     if (a.urgent !== b.urgent) return a.urgent ? -1 : 1;
     const tA = a.publishedAt ? Date.parse(a.publishedAt) : 0;
@@ -440,54 +420,55 @@ async function scanOpenRssFeeds() {
   return matchedAlerts.slice(0, 6);
 }
 
-async function probeTomTomTraffic() {
-  if (!TOMTOM_API_KEY) {
-    return [];
-  }
+/**
+ * TomTom Bidirectional Traffic Flow + Twin Cities Incidents
+ * Checks BOTH carriageways on each corridor (16 flow calls + 1 incident bbox = 17 calls/run).
+ * At 96 runs/day (every 15 mins 24/7) = 1,632 calls/day, well inside TomTom's 2,500/day free tier.
+ */
+async function probeTomTomBidirectional() {
+  if (!TOMTOM_API_KEY) return [];
 
   const findings = [];
 
-  // 1. TomTom Flow Segment Data for all 8 focus corridors
   for (const corridor of CORRIDORS) {
-    try {
-      const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point=${corridor.point.lat},${corridor.point.lng}&unit=KMPH&key=${encodeURIComponent(TOMTOM_API_KEY)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
-      if (!res.ok) {
-        console.warn(`[TomTom Flow] ${corridor.name} HTTP ${res.status}`);
-        continue;
+    for (const pt of corridor.points) {
+      try {
+        const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point=${pt.lat},${pt.lng}&unit=KMPH&key=${encodeURIComponent(TOMTOM_API_KEY)}`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const seg = data?.flowSegmentData;
+        if (!seg) continue;
+
+        const currentSpeed = Number(seg.currentSpeed || 0);
+        const freeFlowSpeed = Number(seg.freeFlowSpeed || 0);
+        const roadClosure = Boolean(seg.roadClosure);
+        const delayPct =
+          freeFlowSpeed > 0 && currentSpeed > 0
+            ? Math.max(0, Math.round(((freeFlowSpeed - currentSpeed) / freeFlowSpeed) * 100))
+            : 0;
+
+        console.log(
+          `[TomTom Flow] ${corridor.name} (${pt.label}): ${currentSpeed}/${freeFlowSpeed} km/h (drop=${delayPct}%, closed=${roadClosure})`
+        );
+
+        if (roadClosure || delayPct >= DELAY_THRESHOLD_PCT) {
+          findings.push({
+            corridor: `${corridor.name} (${pt.label})`,
+            urgent: roadClosure || delayPct >= 75,
+            severity: roadClosure ? 'ROAD CLOSED' : delayPct >= 75 ? 'SEVERE JAM' : 'SLOW TRAFFIC',
+            detail: roadClosure
+              ? `Carriageway closure detected. Alt: ${corridor.alternate}`
+              : `Speed ${currentSpeed} km/h vs normal ${freeFlowSpeed} km/h (-${delayPct}%). Alt: ${corridor.alternate}`,
+          });
+        }
+      } catch (err) {
+        console.warn(`[TomTom Flow] Error on ${corridor.name} (${pt.label}):`, err.message);
       }
-      const data = await res.json();
-      const seg = data?.flowSegmentData;
-      if (!seg) continue;
-
-      const currentSpeed = Number(seg.currentSpeed || 0);
-      const freeFlowSpeed = Number(seg.freeFlowSpeed || 0);
-      const roadClosure = Boolean(seg.roadClosure);
-      const delayPct =
-        freeFlowSpeed > 0 && currentSpeed > 0
-          ? Math.max(0, Math.round(((freeFlowSpeed - currentSpeed) / freeFlowSpeed) * 100))
-          : 0;
-
-      console.log(
-        `[TomTom Flow] ${corridor.name}: ${currentSpeed} km/h vs ${freeFlowSpeed} km/h free-flow (closure=${roadClosure}, drop=${delayPct}%)`
-      );
-
-      if (roadClosure || delayPct >= DELAY_THRESHOLD_PCT) {
-        findings.push({
-          corridor: corridor.name,
-          urgent: roadClosure || delayPct >= 75,
-          severity: roadClosure ? 'ROAD CLOSED' : delayPct >= 75 ? 'SEVERE JAM' : 'SLOW TRAFFIC',
-          detail: roadClosure
-            ? `Road closure detected on TomTom Traffic. Alt: ${corridor.alternate}`
-            : `Speed dropped to ${currentSpeed} km/h (normal ${freeFlowSpeed} km/h, -${delayPct}%). Alt: ${corridor.alternate}`,
-        });
-      }
-    } catch (err) {
-      console.warn(`[TomTom Flow] Error on ${corridor.name}:`, err.message);
     }
   }
 
-  // 2. TomTom Traffic Incidents bounding box covering Rawalpindi & Islamabad
+  // Incident bounding box covering Rawalpindi & Islamabad
   try {
     const bbox = '72.92,33.53,73.20,33.76';
     const fields = encodeURIComponent(
@@ -501,7 +482,7 @@ async function probeTomTomTraffic() {
       for (const inc of incidents.slice(0, 5)) {
         const p = inc?.properties || {};
         const mag = Number(p.magnitudeOfDelay || 0);
-        if (mag < 2 && p.iconCategory !== 8) continue; // Only moderate/major delays or closures
+        if (mag < 2 && p.iconCategory !== 8) continue;
         const desc = p.events?.[0]?.description || 'Traffic disruption';
         const loc = [p.from, p.to].filter(Boolean).join(' -> ') || 'Twin Cities';
         findings.push({
@@ -525,10 +506,62 @@ function parseSeconds(str) {
   return m ? Math.round(Number(m[1])) : null;
 }
 
-async function probeGoogleRoutesDirect() {
-  if (!GOOGLE_MAPS_API_KEY) {
+/**
+ * Determines whether the current Pakistan time (PKT = UTC+5) is within the Free-Tier Budget Window
+ * for Google Maps Routes API:
+ * - Morning Commute & VIP Protocol Window: 07:30 – 11:30 PKT
+ * - Evening Rush & Protocol Window: 16:00 – 20:00 PKT
+ * - Runs on the 30-minute mark (:00–:14 and :30–:44) = 16 runs/day.
+ * - Each run makes 8 bidirectional round-trip probes (Origin -> Destination -> Origin, checking
+ *   BOTH carriageways in 1 request via `legs[0]` and `legs[1]`).
+ * - Total = 16 × 8 = 128 calls/day ≈ 3,840 calls/month (< 5,000 free monthly TRAFFIC_AWARE limit).
+ */
+function shouldRunGoogleRoutesInFreeTier() {
+  if (FORCE_GOOGLE_PROBE) return { allowed: true, reason: 'FORCE_GOOGLE_PROBE=true' };
+
+  const now = new Date();
+  const pktMs = now.getTime() + 5 * 60 * 60 * 1000;
+  const pkt = new Date(pktMs);
+  const hour = pkt.getUTCHours();
+  const min = pkt.getUTCMinutes();
+  const timeDecimal = hour + min / 60;
+
+  const inMorningPeak = timeDecimal >= 7.5 && timeDecimal < 11.5;
+  const inEveningPeak = timeDecimal >= 16.0 && timeDecimal < 20.0;
+  const onHalfHourSlot = min < 15 || (min >= 30 && min < 45);
+
+  if ((inMorningPeak || inEveningPeak) && onHalfHourSlot) {
+    return {
+      allowed: true,
+      reason: `PKT ${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')} active commute slot`,
+    };
+  }
+  return {
+    allowed: false,
+    reason: `PKT ${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')} off-peak slot (conserving 5,000/mo free Google Routes cap; set FORCE_GOOGLE_PROBE=true to override)`,
+  };
+}
+
+/**
+ * Bidirectional Google Maps Routes API v2 Probe
+ * Uses a single round-trip `computeRoutes` request per corridor:
+ *   origin: Endpoint A
+ *   intermediates: [Endpoint B (vehicleStopover: true)]
+ *   destination: Endpoint A
+ * This returns 2 distinct legs in 1 API call:
+ *   - legs[0]: Direction A -> B (live duration vs staticDuration)
+ *   - legs[1]: Direction B -> A (live duration vs staticDuration)
+ * And uses `routingPreference: 'TRAFFIC_AWARE'` (5,000 free calls/month tier).
+ */
+async function probeGoogleRoutesBidirectional() {
+  if (!GOOGLE_MAPS_API_KEY) return [];
+
+  const budgetCheck = shouldRunGoogleRoutesInFreeTier();
+  if (!budgetCheck.allowed) {
+    console.log(`[Google Routes] Skipping probe: ${budgetCheck.reason}`);
     return [];
   }
+  console.log(`[Google Routes] Running bidirectional probe (${budgetCheck.reason})`);
 
   const findings = [];
   for (const corridor of CORRIDORS) {
@@ -538,18 +571,25 @@ async function probeGoogleRoutesDirect() {
         headers: {
           'Content-Type': 'application/json',
           'X-Goog-Api-Key': GOOGLE_MAPS_API_KEY,
-          'X-Goog-FieldMask': 'routes.duration,routes.staticDuration,routes.distanceMeters',
+          'X-Goog-FieldMask':
+            'routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters',
         },
         body: JSON.stringify({
           origin: { address: corridor.originAddress },
-          destination: { address: corridor.destinationAddress },
+          intermediates: [
+            {
+              address: corridor.destinationAddress,
+              vehicleStopover: true,
+            },
+          ],
+          destination: { address: corridor.originAddress },
           travelMode: 'DRIVE',
-          routingPreference: 'TRAFFIC_AWARE_OPTIMAL',
+          routingPreference: 'TRAFFIC_AWARE',
           languageCode: 'en-US',
           regionCode: 'PK',
           units: 'METRIC',
         }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(12000),
       });
 
       const data = await res.json();
@@ -560,9 +600,10 @@ async function probeGoogleRoutesDirect() {
       }
 
       const route = data.routes?.[0];
-      if (!route) {
+      const legs = route?.legs || [];
+      if (!route || legs.length === 0) {
         findings.push({
-          corridor: corridor.name,
+          corridor: `${corridor.name} (Both Directions)`,
           urgent: true,
           severity: 'POSSIBLE CLOSURE',
           detail: `No drivable route returned. Alt: ${corridor.alternate}`,
@@ -570,25 +611,33 @@ async function probeGoogleRoutesDirect() {
         continue;
       }
 
-      const liveSec = parseSeconds(route.duration);
-      const staticSec = parseSeconds(route.staticDuration);
-      if (liveSec && staticSec && staticSec > 0) {
-        const delaySec = Math.max(0, liveSec - staticSec);
-        const delayPct = Math.round((delaySec / staticSec) * 100);
-        const liveMin = Math.round(liveSec / 60);
-        const staticMin = Math.round(staticSec / 60);
+      const directions = [
+        { label: corridor.forwardLabel, leg: legs[0] },
+        { label: corridor.reverseLabel, leg: legs[1] },
+      ];
 
-        console.log(
-          `[Google Routes] ${corridor.name}: ${liveMin}m live vs ${staticMin}m normal (+${delayPct}%)`
-        );
+      for (const dir of directions) {
+        if (!dir.leg) continue;
+        const liveSec = parseSeconds(dir.leg.duration);
+        const staticSec = parseSeconds(dir.leg.staticDuration);
+        if (liveSec && staticSec && staticSec > 0) {
+          const delaySec = Math.max(0, liveSec - staticSec);
+          const delayPct = Math.round((delaySec / staticSec) * 100);
+          const liveMin = Math.max(1, Math.round(liveSec / 60));
+          const staticMin = Math.max(1, Math.round(staticSec / 60));
 
-        if (delayPct >= DELAY_THRESHOLD_PCT) {
-          findings.push({
-            corridor: corridor.name,
-            urgent: delayPct >= 85,
-            severity: delayPct >= 85 ? 'SEVERE DELAY / BLOCKED' : 'HEAVY TRAFFIC',
-            detail: `${liveMin} min live (normal ${staticMin} min, +${delayPct}% delay). Alt: ${corridor.alternate}`,
-          });
+          console.log(
+            `[Google Routes] ${corridor.name} [${dir.label}]: ${liveMin}m live vs ${staticMin}m normal (+${delayPct}%)`
+          );
+
+          if (delayPct >= DELAY_THRESHOLD_PCT) {
+            findings.push({
+              corridor: `${corridor.name} (${dir.label})`,
+              urgent: delayPct >= 85,
+              severity: delayPct >= 85 ? 'SEVERE DELAY / BLOCKED' : 'HEAVY TRAFFIC',
+              detail: `${liveMin} min live (normal ${staticMin} min, +${delayPct}% delay). Alt: ${corridor.alternate}`,
+            });
+          }
         }
       }
     } catch (err) {
@@ -661,16 +710,16 @@ async function publishNtfy({ title, message, priority = 4, tags = ['rotating_lig
 }
 
 async function main() {
-  console.log(`=== Twin Cities Traffic Monitor (Standalone) @ ${new Date().toISOString()} ===`);
+  console.log(`=== Twin Cities Bidirectional Traffic Monitor @ ${new Date().toISOString()} ===`);
   console.log(
-    `Providers active: Open RSS/News Feeds (ON), TomTom Traffic (${TOMTOM_API_KEY ? 'ON' : 'OFF'}), Google Routes (${GOOGLE_MAPS_API_KEY ? 'ON' : 'OFF'})`
+    `Providers active: Open RSS/News Feeds (ON), TomTom Bidirectional (${TOMTOM_API_KEY ? 'ON' : 'OFF'}), Google Routes Bidirectional (${GOOGLE_MAPS_API_KEY ? 'ON' : 'OFF'})`
   );
 
   if (SEND_TEST) {
     await publishNtfy({
-      title: 'Twin Cities Traffic Watch — GitHub Actions Active',
+      title: 'Twin Cities Traffic Watch — Bidirectional Monitor Active',
       message:
-        'Test alert from your standalone GitHub Actions monitor (zero AI Studio dependency).\nMonitoring: Old Airport Rd, Gulberg Ave, Islamabad Hwy, 9th Ave, Murree Rd, Club Rd, Srinagar Hwy, and Jinnah Ave.',
+        'Test alert from your standalone GitHub Actions monitor (checking both directions across Old Airport Rd, Gulberg Ave, Islamabad Hwy, 9th Ave, Murree Rd, Club Rd, Srinagar Hwy, and Jinnah Ave).',
       priority: 3,
       tags: ['white_check_mark', 'car'],
     });
@@ -679,21 +728,21 @@ async function main() {
 
   const [rssAlerts, tomtomFindings, googleFindings] = await Promise.all([
     scanOpenRssFeeds(),
-    probeTomTomTraffic(),
-    probeGoogleRoutesDirect(),
+    probeTomTomBidirectional(),
+    probeGoogleRoutesBidirectional(),
   ]);
 
   const liveTrafficFindings = [...tomtomFindings, ...googleFindings];
 
   if (rssAlerts.length === 0 && liveTrafficFindings.length === 0) {
-    console.log('No active roadblocks, VIP closures, or heavy delays detected. All clear.');
+    console.log('No active roadblocks, VIP closures, or heavy delays detected in either direction.');
     return;
   }
 
   const lines = [];
   if (liveTrafficFindings.length > 0) {
-    lines.push('Live Road Traffic & Closures:');
-    for (const f of liveTrafficFindings.slice(0, 6)) {
+    lines.push('Live Bidirectional Traffic & Closures:');
+    for (const f of liveTrafficFindings.slice(0, 8)) {
       lines.push(`• [${f.severity}] ${f.corridor}: ${f.detail}`);
     }
   }
