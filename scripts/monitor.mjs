@@ -510,68 +510,194 @@ function parseSeconds(str) {
 }
 
 /**
- * Determines whether the current Pakistan time (PKT = UTC+5) is within Pakistan Peak Traffic Hours
- * for Google Maps Routes API:
- * - Morning School, Office & VIP Protocol Peak: 07:30 – 10:00 PKT (runs every 15 mins = 10 runs/day)
- * - Evening Office Closing, School & Commercial Peak: 16:30 – 19:00 PKT (runs every 15 mins = 10 runs/day)
- * - Total = 20 runs/day × 8 bidirectional round-trip calls = 160 calls/day ≈ 4,800 calls/month
- *   (< 5,000 free monthly Google Routes TRAFFIC_AWARE limit).
- * - Outside these Pakistan peak windows, only TomTom + @shaheryarhassan X + Open RSS run every 15 mins,
- *   unless FORCE_GOOGLE_PROBE=true is explicitly passed.
+ * 24/7 Free-Tier Google Maps Routes API v2 Single-Call Multi-Waypoint Batching:
+ * - Google's `Routes: Compute Routes Pro` (`TRAFFIC_AWARE`) allows up to 25 intermediate waypoints
+ *   in a SINGLE `computeRoutes` request and includes 5,000 FREE requests per month.
+ * - By chaining all 8 bidirectional corridors into 1 single multi-waypoint request
+ *   (1 origin + 22 intermediate stopovers + 1 destination = 23 legs total):
+ *     For each corridor i (0..7):
+ *       - `legs[i * 3]`     = Corridor i Outbound (A -> B)
+ *       - `legs[i * 3 + 1]` = Corridor i Inbound  (B -> A)
+ *       - `legs[i * 3 + 2]` = Transition hop to Corridor i+1 (ignored)
+ * - This checks ALL 8 CORRIDORS IN BOTH DIRECTIONS (16 directional legs) in just 1 API call per run!
+ * - Even running 24/7 every 15 minutes (peak AND off-peak, 96 runs/day):
+ *     96 runs/day × 1 call/run × 30 days = 2,880 calls/month (only 57% of the 5,000/month free tier!).
  */
-function shouldRunGoogleRoutesInFreeTier() {
-  if (FORCE_GOOGLE_PROBE) return { allowed: true, reason: 'FORCE_GOOGLE_PROBE=true override' };
+function recordGoogleLegMetric(corridor, dirKey, dirLabel, leg, legMetrics, findings) {
+  if (!leg) return;
+  const liveSec = parseSeconds(leg.duration);
+  const staticSec = parseSeconds(leg.staticDuration);
+  if (!liveSec || !staticSec || staticSec <= 0) return;
 
-  const now = new Date();
-  const pktMs = now.getTime() + 5 * 60 * 60 * 1000;
-  const pkt = new Date(pktMs);
-  const hour = pkt.getUTCHours();
-  const min = pkt.getUTCMinutes();
-  const timeDecimal = hour + min / 60;
-  const pktClock = `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')} PKT`;
+  const delaySec = Math.max(0, liveSec - staticSec);
+  const delayPct = Math.round((delaySec / staticSec) * 100);
+  const liveMin = Math.max(1, Math.round(liveSec / 60));
+  const staticMin = Math.max(1, Math.round(staticSec / 60));
 
-  // Morning Peak: 07:30 to 10:00 PKT (10 fifteen-minute slots)
-  const inMorningPeak = timeDecimal >= 7.5 && timeDecimal < 10.0;
-  // Evening Peak: 16:30 to 19:00 PKT (10 fifteen-minute slots)
-  const inEveningPeak = timeDecimal >= 16.5 && timeDecimal < 19.0;
+  console.log(
+    `[Google Routes] ${corridor.name} [${dirLabel}]: ${liveMin}m live vs ${staticMin}m normal (+${delayPct}%)`
+  );
 
-  if (inMorningPeak || inEveningPeak) {
-    const windowName = inMorningPeak ? 'Morning Peak (07:30–10:00 PKT)' : 'Evening Peak (16:30–19:00 PKT)';
-    return {
-      allowed: true,
-      reason: `${pktClock} — active Pakistan ${windowName}`,
-    };
-  }
-  return {
-    allowed: false,
-    reason: `${pktClock} — outside Pakistan peak hours (Google Routes runs 07:30–10:00 & 16:30–19:00 PKT every 15m; TomTom runs 24/7)`,
+  legMetrics[dirKey] = {
+    key: dirKey,
+    corridorId: corridor.id,
+    corridorName: corridor.name,
+    directionLabel: dirLabel,
+    delayPct,
+    delaySec,
+    liveMin,
+    baseMin: staticMin,
+    closed: false,
+    source: 'Google Routes',
+    alternate: corridor.alternate,
   };
+
+  if (delayPct > DELAY_THRESHOLD_PCT) {
+    findings.push({
+      key: dirKey,
+      corridor: `${corridor.name} (${dirLabel})`,
+      urgent: delayPct >= 35,
+      severity:
+        delayPct >= 50
+          ? 'SEVERE DELAY / BLOCKED'
+          : delayPct >= 20
+            ? 'HEAVY TRAFFIC'
+            : 'MODERATE DELAY',
+      detail: `${liveMin} min live (normal ${staticMin} min, +${delayPct}% delay via Google). Alt: ${corridor.alternate}`,
+    });
+  }
 }
 
-/**
- * Bidirectional Google Maps Routes API v2 Probe (Peak Hours Only)
- * Uses a single round-trip `computeRoutes` request per corridor:
- *   origin: Endpoint A
- *   intermediates: [Endpoint B (vehicleStopover: true)]
- *   destination: Endpoint A
- * This returns 2 distinct legs in 1 API call:
- *   - legs[0]: Direction A -> B (live duration vs staticDuration)
- *   - legs[1]: Direction B -> A (live duration vs staticDuration)
- * And uses `routingPreference: 'TRAFFIC_AWARE'` (5,000 free calls/month tier).
- */
 async function probeGoogleRoutesBidirectional() {
   if (!GOOGLE_MAPS_API_KEY) return { findings: [], legMetrics: {} };
-
-  const budgetCheck = shouldRunGoogleRoutesInFreeTier();
-  if (!budgetCheck.allowed) {
-    console.log(`[Google Routes] Skipping probe: ${budgetCheck.reason}`);
-    return { findings: [], legMetrics: {} };
-  }
-  console.log(`[Google Routes] Running bidirectional probe (${budgetCheck.reason})`);
 
   const findings = [];
   const legMetrics = {};
 
+  // Build 1 single batched request covering all 8 corridors in both directions (22 intermediates <= 25 limit)
+  const originWaypoint = {
+    location: {
+      latLng: {
+        latitude: CORRIDORS[0].originCoords.lat,
+        longitude: CORRIDORS[0].originCoords.lng,
+      },
+    },
+  };
+
+  const intermediates = [];
+  for (let i = 0; i < CORRIDORS.length; i++) {
+    const c = CORRIDORS[i];
+    // 1. Outbound target (A_i -> B_i is legs[i * 3])
+    intermediates.push({
+      location: {
+        latLng: {
+          latitude: c.destinationCoords.lat,
+          longitude: c.destinationCoords.lng,
+        },
+      },
+      vehicleStopover: true,
+    });
+    // 2. Inbound return to A_i (B_i -> A_i is legs[i * 3 + 1]), except for the last corridor where A_7 is destination
+    if (i < CORRIDORS.length - 1) {
+      intermediates.push({
+        location: {
+          latLng: {
+            latitude: c.originCoords.lat,
+            longitude: c.originCoords.lng,
+          },
+        },
+        vehicleStopover: true,
+      });
+      // 3. Hop to next corridor's origin A_{i+1} (legs[i * 3 + 2], ignored)
+      const nextC = CORRIDORS[i + 1];
+      intermediates.push({
+        location: {
+          latLng: {
+            latitude: nextC.originCoords.lat,
+            longitude: nextC.originCoords.lng,
+          },
+        },
+        vehicleStopover: true,
+      });
+    }
+  }
+
+  const lastCorridor = CORRIDORS[CORRIDORS.length - 1];
+  const destinationWaypoint = {
+    location: {
+      latLng: {
+        latitude: lastCorridor.originCoords.lat,
+        longitude: lastCorridor.originCoords.lng,
+      },
+    },
+  };
+
+  console.log(
+    `[Google Routes] Running 24/7 single-call batched probe (1 API call for all ${CORRIDORS.length} corridors × 2 directions = 16 legs; 2,880 calls/mo < 5,000 free cap)`
+  );
+
+  try {
+    const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': GOOGLE_MAPS_API_KEY,
+        'X-Goog-FieldMask':
+          'routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters',
+      },
+      body: JSON.stringify({
+        origin: originWaypoint,
+        intermediates,
+        destination: destinationWaypoint,
+        travelMode: 'DRIVE',
+        routingPreference: 'TRAFFIC_AWARE',
+        languageCode: 'en-US',
+        regionCode: 'PK',
+        units: 'METRIC',
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const data = await res.json();
+    const legs = data?.routes?.[0]?.legs || [];
+
+    if (res.ok && legs.length >= CORRIDORS.length * 3 - 1) {
+      for (let i = 0; i < CORRIDORS.length; i++) {
+        const corridor = CORRIDORS[i];
+        const forwardLeg = legs[i * 3];
+        const reverseLeg = legs[i * 3 + 1];
+
+        recordGoogleLegMetric(
+          corridor,
+          `${corridor.id}::forward`,
+          corridor.forwardLabel,
+          forwardLeg,
+          legMetrics,
+          findings
+        );
+        recordGoogleLegMetric(
+          corridor,
+          `${corridor.id}::reverse`,
+          corridor.reverseLabel,
+          reverseLeg,
+          legMetrics,
+          findings
+        );
+      }
+      return { findings, legMetrics };
+    }
+
+    console.warn(
+      `[Google Routes] Batched probe returned HTTP ${res.status} (legs=${legs.length}): ${data?.error?.message || 'falling back to per-corridor probe to isolate any road closure'}`
+    );
+    if (res.status === 429 || data?.error?.status === 'RESOURCE_EXHAUSTED') {
+      return { findings, legMetrics };
+    }
+  } catch (err) {
+    console.warn('[Google Routes] Batched probe error, falling back to per-corridor:', err.message);
+  }
+
+  // Fallback: probe corridors individually only if the batched chain failed (e.g. hard road closure on one corridor)
   for (const corridor of CORRIDORS) {
     try {
       const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
@@ -620,11 +746,7 @@ async function probeGoogleRoutesBidirectional() {
       });
 
       const data = await res.json();
-      if (!res.ok) {
-        console.warn(`[Google Routes] ${corridor.name} HTTP ${res.status}:`, data?.error?.message);
-        if (res.status === 429 || data?.error?.status === 'RESOURCE_EXHAUSTED') break;
-        continue;
-      }
+      if (!res.ok) continue;
 
       const route = data.routes?.[0];
       const legs = route?.legs || [];
@@ -653,55 +775,22 @@ async function probeGoogleRoutesBidirectional() {
         continue;
       }
 
-      const directions = [
-        { key: `${corridor.id}::forward`, label: corridor.forwardLabel, leg: legs[0] },
-        { key: `${corridor.id}::reverse`, label: corridor.reverseLabel, leg: legs[1] },
-      ];
-
-      for (const dir of directions) {
-        if (!dir.leg) continue;
-        const liveSec = parseSeconds(dir.leg.duration);
-        const staticSec = parseSeconds(dir.leg.staticDuration);
-        if (liveSec && staticSec && staticSec > 0) {
-          const delaySec = Math.max(0, liveSec - staticSec);
-          const delayPct = Math.round((delaySec / staticSec) * 100);
-          const liveMin = Math.max(1, Math.round(liveSec / 60));
-          const staticMin = Math.max(1, Math.round(staticSec / 60));
-
-          console.log(
-            `[Google Routes] ${corridor.name} [${dir.label}]: ${liveMin}m live vs ${staticMin}m normal (+${delayPct}%)`
-          );
-
-          legMetrics[dir.key] = {
-            key: dir.key,
-            corridorId: corridor.id,
-            corridorName: corridor.name,
-            directionLabel: dir.label,
-            delayPct,
-            delaySec,
-            liveMin,
-            baseMin: staticMin,
-            closed: false,
-            source: 'Google Routes',
-            alternate: corridor.alternate,
-          };
-
-          if (delayPct > DELAY_THRESHOLD_PCT) {
-            findings.push({
-              key: dir.key,
-              corridor: `${corridor.name} (${dir.label})`,
-              urgent: delayPct >= 35,
-              severity:
-                delayPct >= 50
-                  ? 'SEVERE DELAY / BLOCKED'
-                  : delayPct >= 20
-                    ? 'HEAVY TRAFFIC'
-                    : 'MODERATE DELAY',
-              detail: `${liveMin} min live (normal ${staticMin} min, +${delayPct}% delay via Google). Alt: ${corridor.alternate}`,
-            });
-          }
-        }
-      }
+      recordGoogleLegMetric(
+        corridor,
+        `${corridor.id}::forward`,
+        corridor.forwardLabel,
+        legs[0],
+        legMetrics,
+        findings
+      );
+      recordGoogleLegMetric(
+        corridor,
+        `${corridor.id}::reverse`,
+        corridor.reverseLabel,
+        legs[1],
+        legMetrics,
+        findings
+      );
     } catch (err) {
       console.warn(`[Google Routes] Error on ${corridor.name}:`, err.message);
     }
@@ -1075,10 +1164,10 @@ async function publishNtfy({ title, message, priority = 4, tags = ['rotating_lig
 
 async function main() {
   console.log(
-    `=== Twin Cities Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
+    `=== Twin Cities 24/7 Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
   );
   console.log(
-    `Providers active: x-tweet-fetcher @${X_TARGET_USER} (ON), Open RSS/News Feeds (ON), TomTom 24/7 Bidirectional (${TOMTOM_API_KEY ? 'ON' : 'OFF'}), Google Routes Peak-Hours Bidirectional (${GOOGLE_MAPS_API_KEY ? 'ON' : 'OFF'}) | Delay Alert Threshold: >${DELAY_THRESHOLD_PCT}%`
+    `Providers active: Google Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? 'ON — 1 call/run = 2,880/mo < 5,000 free cap' : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON), Open RSS/News Feeds (ON) | Delay Alert Threshold: >${DELAY_THRESHOLD_PCT}%`
   );
 
   const prev = loadState();
@@ -1089,29 +1178,20 @@ async function main() {
   if (SEND_TEST) {
     await publishNtfy({
       title: 'Twin Cities Traffic & @shaheryarhassan X Watch — Active',
-      message: `Test alert from your standalone GitHub Actions monitor (checking @shaheryarhassan tweets + both directions across all 8 Rawalpindi/Islamabad corridors with >${DELAY_THRESHOLD_PCT}% delay & congestion-cleared alerts).`,
+      message: `Test alert from your standalone GitHub Actions monitor (checking @shaheryarhassan tweets + 24/7 single-call batched Google Routes across all 8 Rawalpindi/Islamabad corridors in both directions with >${DELAY_THRESHOLD_PCT}% delay & congestion-cleared alerts).`,
       priority: 3,
       tags: ['white_check_mark', 'car'],
     });
     return;
   }
 
-  const [tweetSentCount, rssAlerts, tomtomResult, googleResult] = await Promise.all([
+  const [tweetSentCount, rssAlerts, googleResult] = await Promise.all([
     processUserTweetsAndNotify(prev, X_TARGET_USER),
     scanOpenRssFeeds(),
-    probeTomTomBidirectional(),
     probeGoogleRoutesBidirectional(),
   ]);
 
-  // Merge directional leg metrics across TomTom (runs every 15m) & Google Routes (runs during PKT peak hours)
-  // If both providers probed the same leg, pick the higher delayPct so no congestion is missed.
-  const combinedLegMetrics = { ...tomtomResult.legMetrics };
-  for (const [legKey, gMetric] of Object.entries(googleResult.legMetrics)) {
-    const existing = combinedLegMetrics[legKey];
-    if (!existing || gMetric.closed || gMetric.delayPct >= existing.delayPct) {
-      combinedLegMetrics[legKey] = gMetric;
-    }
-  }
+  const combinedLegMetrics = { ...googleResult.legMetrics };
 
   const activeCongestions = prev.activeCongestions || {};
   const newlyOrWorsenedCongested = [];
