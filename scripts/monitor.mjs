@@ -79,10 +79,8 @@ const CORRIDORS = [
     city: 'Rawalpindi',
     forwardLabel: 'Chaklala Scheme III -> Koral Chowk',
     reverseLabel: 'Koral Chowk -> Chaklala Scheme III',
-    points: [
-      { label: 'Chaklala / Nur Khan Basebound', lat: 33.6062, lng: 73.1118 },
-      { label: 'Koral Chowkbound', lat: 33.6054, lng: 73.1135 },
-    ],
+    originCoords: { lat: 33.5978, lng: 73.0846 },
+    destinationCoords: { lat: 33.6114, lng: 73.1337 },
     originAddress: 'Chaklala Scheme 3, Old Airport Road, Rawalpindi, Pakistan',
     destinationAddress: 'Koral Chowk, Islamabad Expressway, Islamabad, Pakistan',
     alternate: 'Chaklala Cantt inner link via Airport Link Road or Gulzar-e-Quaid service lane',
@@ -94,10 +92,8 @@ const CORRIDORS = [
     city: 'Islamabad',
     forwardLabel: 'Gulberg Greens -> Expressway Interchange',
     reverseLabel: 'Expressway Interchange -> Gulberg Greens',
-    points: [
-      { label: 'Expresswaybound', lat: 33.6041, lng: 73.1532 },
-      { label: 'Gulberg Markazbound', lat: 33.6033, lng: 73.1545 },
-    ],
+    originCoords: { lat: 33.5889, lng: 73.1674 },
+    destinationCoords: { lat: 33.6085, lng: 73.1449 },
     originAddress: 'Gulberg Greens, Islamabad, Pakistan',
     destinationAddress: 'Gulberg Interchange, Islamabad Expressway, Islamabad, Pakistan',
     alternate: 'Koral Service Road or PWD / Naval Anchorage link roads',
@@ -109,10 +105,8 @@ const CORRIDORS = [
     city: 'Twin Cities',
     forwardLabel: 'Faizabad -> Koral Chowk',
     reverseLabel: 'Koral Chowk -> Faizabad',
-    points: [
-      { label: 'Koral / Rawatbound', lat: 33.6358, lng: 73.1014 },
-      { label: 'Faizabad / Zero Pointbound', lat: 33.6365, lng: 73.1024 },
-    ],
+    originCoords: { lat: 33.6632, lng: 73.0842 },
+    destinationCoords: { lat: 33.6114, lng: 73.1337 },
     originAddress: 'Faizabad Interchange, Islamabad, Pakistan',
     destinationAddress: 'Koral Chowk, Islamabad Expressway, Islamabad, Pakistan',
     alternate: 'Lehtrar Road, Park Road, or 9th Avenue -> IJP Road bypass',
@@ -124,10 +118,8 @@ const CORRIDORS = [
     city: 'Islamabad',
     forwardLabel: 'IJP Road -> Sector F-8 / Jinnah Ave',
     reverseLabel: 'Sector F-8 / Jinnah Ave -> IJP Road',
-    points: [
-      { label: 'F-8 / Margallabound', lat: 33.6812, lng: 73.0462 },
-      { label: 'IJP Road / Rawalpindibound', lat: 33.6806, lng: 73.0451 },
-    ],
+    originCoords: { lat: 33.6534, lng: 73.0309 },
+    destinationCoords: { lat: 33.7042, lng: 73.0598 },
     originAddress: '9th Avenue and IJP Road, Islamabad, Pakistan',
     destinationAddress: '9th Avenue and Jinnah Avenue, Sector F-8, Islamabad, Pakistan',
     alternate: '10th Avenue / Sector G-9-G-10 service roads or 7th Avenue',
@@ -139,10 +131,8 @@ const CORRIDORS = [
     city: 'Rawalpindi',
     forwardLabel: 'Committee Chowk -> Faizabad',
     reverseLabel: 'Faizabad -> Committee Chowk',
-    points: [
-      { label: 'Faizabad / Islamabadbound', lat: 33.6354, lng: 73.0718 },
-      { label: 'Saddar / Committee Chowkbound', lat: 33.6347, lng: 73.0709 },
-    ],
+    originCoords: { lat: 33.6063, lng: 73.0658 },
+    destinationCoords: { lat: 33.6621, lng: 73.0825 },
     originAddress: 'Committee Chowk, Murree Road, Rawalpindi, Pakistan',
     destinationAddress: 'Faizabad Interchange, Rawalpindi, Pakistan',
     alternate: 'Rawal Road, Saidpur Road, or IJP Road to bypass Chandni Chowk / Shamsabad',
@@ -152,14 +142,12 @@ const CORRIDORS = [
     id: 'club-road',
     name: 'Club Road',
     city: 'Islamabad',
-    forwardLabel: 'Rawal Dam Chowk -> Kashmir Chowk',
-    reverseLabel: 'Kashmir Chowk -> Rawal Dam Chowk',
-    points: [
-      { label: 'Serena / Kashmir Chowkbound', lat: 33.7018, lng: 73.1058 },
-      { label: 'Rawal Dam / Park Roadbound', lat: 33.7011, lng: 73.1048 },
-    ],
-    originAddress: 'Rawal Dam Chowk, Club Road, Islamabad, Pakistan',
-    destinationAddress: 'Kashmir Chowk, Islamabad, Pakistan',
+    forwardLabel: 'Rawal Dam Chowk -> Serena / Kashmir Chowk',
+    reverseLabel: 'Serena / Kashmir Chowk -> Rawal Dam Chowk',
+    originCoords: { lat: 33.6889, lng: 73.1135 },
+    destinationCoords: { lat: 33.7115, lng: 73.1008 },
+    originAddress: 'Rawal Dam Chowk, Park Road, Islamabad, Pakistan',
+    destinationAddress: 'Serena Hotel, Club Road, Islamabad, Pakistan',
     alternate: 'Park Road -> Chak Shahzad link or 7th Avenue -> Margalla Road',
     keywords: ['club road', 'rawal dam chowk', 'kashmir chowk', 'sports complex', 'aabpara'],
   },
@@ -169,10 +157,8 @@ const CORRIDORS = [
     city: 'Islamabad',
     forwardLabel: 'Serena Chowk -> Sector G-13 / Motorway',
     reverseLabel: 'Sector G-13 / Motorway -> Serena Chowk',
-    points: [
-      { label: 'G-13 / Airportbound', lat: 33.6861, lng: 73.0412 },
-      { label: 'Zero Point / Serenabound', lat: 33.6852, lng: 73.0421 },
-    ],
+    originCoords: { lat: 33.7112, lng: 73.0992 },
+    destinationCoords: { lat: 33.6494, lng: 72.9718 },
     originAddress: 'Serena Chowk, Srinagar Highway, Islamabad, Pakistan',
     destinationAddress: 'Sector G-13, Srinagar Highway, Islamabad, Pakistan',
     alternate: 'Margalla Road (north) or IJP Road / Service Road South (G-10/G-11)',
@@ -184,10 +170,8 @@ const CORRIDORS = [
     city: 'Islamabad',
     forwardLabel: 'D-Chowk / Blue Area -> F-10 Markaz',
     reverseLabel: 'F-10 Markaz -> D-Chowk / Blue Area',
-    points: [
-      { label: 'F-10 Markazbound', lat: 33.7111, lng: 73.0581 },
-      { label: 'Blue Area / Red Zonebound', lat: 33.7103, lng: 73.0589 },
-    ],
+    originCoords: { lat: 33.7294, lng: 73.0846 },
+    destinationCoords: { lat: 33.6933, lng: 73.0169 },
     originAddress: 'D-Chowk, Jinnah Avenue, Islamabad, Pakistan',
     destinationAddress: 'F-10 Markaz, Jinnah Avenue, Islamabad, Pakistan',
     alternate: 'Margalla Road (parallel north) or Nazim-ud-Din Road / Ibn-e-Sina Road',
@@ -421,9 +405,11 @@ async function scanOpenRssFeeds() {
 }
 
 /**
- * TomTom Bidirectional Traffic Flow + Twin Cities Incidents
- * Checks BOTH carriageways on each corridor (16 flow calls + 1 incident bbox = 17 calls/run).
- * At 96 runs/day (every 15 mins 24/7) = 1,632 calls/day, well inside TomTom's 2,500/day free tier.
+ * TomTom Bidirectional Routing API v1 (`calculateRoute` with `traffic=true` & `computeTravelTimeFor=all`)
+ * Uses a single round-trip request (`Origin -> Destination -> Origin`) per corridor to inspect BOTH directions:
+ *   - `routes[0].legs[0].summary`: Outbound A -> B (`travelTimeInSeconds` vs `noTrafficTravelTimeInSeconds`)
+ *   - `routes[0].legs[1].summary`: Inbound B -> A (`travelTimeInSeconds` vs `noTrafficTravelTimeInSeconds`)
+ * Consumes only 8 calls/run × 96 runs/day (every 15 mins 24/7) = 768 calls/day, well inside TomTom's 2,500/day free tier.
  */
 async function probeTomTomBidirectional() {
   if (!TOMTOM_API_KEY) return [];
@@ -431,75 +417,53 @@ async function probeTomTomBidirectional() {
   const findings = [];
 
   for (const corridor of CORRIDORS) {
-    for (const pt of corridor.points) {
-      try {
-        const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point=${pt.lat},${pt.lng}&unit=KMPH&key=${encodeURIComponent(TOMTOM_API_KEY)}`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
-        if (!res.ok) {
-          const errBody = (await res.text()).slice(0, 160);
-          console.warn(`[TomTom Flow] ${corridor.name} (${pt.label}) HTTP ${res.status}: ${errBody}`);
-          if (res.status === 401 || res.status === 403 || res.status === 429) return findings;
-          continue;
-        }
-        const data = await res.json();
-        const seg = data?.flowSegmentData;
-        if (!seg) continue;
+    try {
+      const o = corridor.originCoords;
+      const d = corridor.destinationCoords;
+      const locations = `${o.lat},${o.lng}:${d.lat},${d.lng}:${o.lat},${o.lng}`;
+      const url = `https://api.tomtom.com/routing/1/calculateRoute/${locations}/json?traffic=true&computeTravelTimeFor=all&routeType=fastest&travelMode=car&key=${encodeURIComponent(TOMTOM_API_KEY)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+      if (!res.ok) {
+        const errBody = (await res.text()).slice(0, 160);
+        console.warn(`[TomTom Route] ${corridor.name} HTTP ${res.status}: ${errBody}`);
+        if (res.status === 401 || res.status === 403 || res.status === 429) return findings;
+        continue;
+      }
+      const data = await res.json();
+      const legs = data?.routes?.[0]?.legs || [];
+      if (legs.length === 0) continue;
 
-        const currentSpeed = Number(seg.currentSpeed || 0);
-        const freeFlowSpeed = Number(seg.freeFlowSpeed || 0);
-        const roadClosure = Boolean(seg.roadClosure);
-        const delayPct =
-          freeFlowSpeed > 0 && currentSpeed > 0
-            ? Math.max(0, Math.round(((freeFlowSpeed - currentSpeed) / freeFlowSpeed) * 100))
-            : 0;
+      const directions = [
+        { label: corridor.forwardLabel, leg: legs[0] },
+        { label: corridor.reverseLabel, leg: legs[1] },
+      ];
+
+      for (const dir of directions) {
+        const s = dir.leg?.summary;
+        if (!s) continue;
+        const liveSec = Number(s.travelTimeInSeconds || 0);
+        const baseSec = Number(s.noTrafficTravelTimeInSeconds || s.historicTrafficTravelTimeInSeconds || liveSec);
+        const delaySec = Math.max(0, Number(s.trafficDelayInSeconds || liveSec - baseSec));
+        const delayPct = baseSec > 0 ? Math.max(0, Math.round(((liveSec - baseSec) / baseSec) * 100)) : 0;
+        const liveMin = Math.max(1, Math.round(liveSec / 60));
+        const baseMin = Math.max(1, Math.round(baseSec / 60));
 
         console.log(
-          `[TomTom Flow] ${corridor.name} (${pt.label}): ${currentSpeed}/${freeFlowSpeed} km/h (drop=${delayPct}%, closed=${roadClosure})`
+          `[TomTom Route] ${corridor.name} [${dir.label}]: ${liveMin}m live vs ${baseMin}m free-flow (+${delayPct}%, delay=${delaySec}s)`
         );
 
-        if (roadClosure || delayPct >= DELAY_THRESHOLD_PCT) {
+        if (delayPct >= DELAY_THRESHOLD_PCT) {
           findings.push({
-            corridor: `${corridor.name} (${pt.label})`,
-            urgent: roadClosure || delayPct >= 75,
-            severity: roadClosure ? 'ROAD CLOSED' : delayPct >= 75 ? 'SEVERE JAM' : 'SLOW TRAFFIC',
-            detail: roadClosure
-              ? `Carriageway closure detected. Alt: ${corridor.alternate}`
-              : `Speed ${currentSpeed} km/h vs normal ${freeFlowSpeed} km/h (-${delayPct}%). Alt: ${corridor.alternate}`,
+            corridor: `${corridor.name} (${dir.label})`,
+            urgent: delayPct >= 80,
+            severity: delayPct >= 80 ? 'SEVERE JAM / BLOCKED' : 'SLOW TRAFFIC',
+            detail: `${liveMin} min live vs ${baseMin} min normal (+${delayPct}% via TomTom). Alt: ${corridor.alternate}`,
           });
         }
-      } catch (err) {
-        console.warn(`[TomTom Flow] Error on ${corridor.name} (${pt.label}):`, err.message);
       }
+    } catch (err) {
+      console.warn(`[TomTom Route] Error on ${corridor.name}:`, err.message);
     }
-  }
-
-  // Incident bounding box covering Rawalpindi & Islamabad
-  try {
-    const bbox = '72.92,33.53,73.20,33.76';
-    const fields = encodeURIComponent(
-      '{incidents{properties{iconCategory,magnitudeOfDelay,events{description},from,to,roadNumbers}}}'
-    );
-    const url = `https://api.tomtom.com/traffic/services/5/incidentDetails?bbox=${bbox}&fields=${fields}&language=en-GB&categoryFilter=1,6,7,8,9,14&key=${encodeURIComponent(TOMTOM_API_KEY)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
-    if (res.ok) {
-      const data = await res.json();
-      const incidents = Array.isArray(data?.incidents) ? data.incidents : [];
-      for (const inc of incidents.slice(0, 5)) {
-        const p = inc?.properties || {};
-        const mag = Number(p.magnitudeOfDelay || 0);
-        if (mag < 2 && p.iconCategory !== 8) continue;
-        const desc = p.events?.[0]?.description || 'Traffic disruption';
-        const loc = [p.from, p.to].filter(Boolean).join(' -> ') || 'Twin Cities';
-        findings.push({
-          corridor: loc,
-          urgent: p.iconCategory === 8 || mag >= 3,
-          severity: p.iconCategory === 8 ? 'ROAD CLOSED' : 'TRAFFIC INCIDENT',
-          detail: `${desc} (TomTom Live Incident)`,
-        });
-      }
-    }
-  } catch (err) {
-    console.warn('[TomTom Incidents] Failed:', err.message);
   }
 
   return findings;
@@ -583,14 +547,33 @@ async function probeGoogleRoutesBidirectional() {
             'routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters',
         },
         body: JSON.stringify({
-          origin: { address: corridor.originAddress },
+          origin: {
+            location: {
+              latLng: {
+                latitude: corridor.originCoords.lat,
+                longitude: corridor.originCoords.lng,
+              },
+            },
+          },
           intermediates: [
             {
-              address: corridor.destinationAddress,
+              location: {
+                latLng: {
+                  latitude: corridor.destinationCoords.lat,
+                  longitude: corridor.destinationCoords.lng,
+                },
+              },
               vehicleStopover: true,
             },
           ],
-          destination: { address: corridor.originAddress },
+          destination: {
+            location: {
+              latLng: {
+                latitude: corridor.originCoords.lat,
+                longitude: corridor.originCoords.lng,
+              },
+            },
+          },
           travelMode: 'DRIVE',
           routingPreference: 'TRAFFIC_AWARE',
           languageCode: 'en-US',
