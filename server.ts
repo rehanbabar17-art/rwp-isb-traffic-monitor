@@ -864,6 +864,9 @@ app.get('/api/alerts/history', (_req, res) => {
 });
 
 async function startServer() {
+  const { createServer: createHttpServer } = await import('node:http');
+  const httpServer = createHttpServer(app);
+
   if (IS_PROD) {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
@@ -873,13 +876,18 @@ async function startServer() {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, watch: null },
+      server: {
+        middlewareMode: true,
+        hmr: {
+          server: httpServer,
+        },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Twin Cities Traffic Watch running on http://0.0.0.0:${PORT}`);
   });
 }
