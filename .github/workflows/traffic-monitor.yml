@@ -62,7 +62,7 @@ jobs:
           CUSTOM_RSS_FEEDS: ${{ vars.CUSTOM_RSS_FEEDS }}
           X_TARGET_USER: ${{ vars.X_TARGET_USER || 'shaheryarhassan' }}
           XTF_NITTER: ${{ vars.XTF_NITTER }}
-          DELAY_THRESHOLD_PCT: ${{ vars.DELAY_THRESHOLD_PCT || '5' }}
+          DELAY_THRESHOLD_PCT: ${{ vars.DELAY_THRESHOLD_PCT || '10' }}
           ALERT_MAX_AGE_HOURS: ${{ vars.ALERT_MAX_AGE_HOURS || '12' }}
           SEND_TEST: ${{ inputs.send_test || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}

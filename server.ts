@@ -99,7 +99,7 @@ function classifyDelay(liveSec: number | null, staticSec: number | null): {
     status = 'blocked';
   } else if (delayPercent >= 18 || delaySeconds >= 300) {
     status = 'heavy';
-  } else if (delayPercent > 5) {
+  } else if (delayPercent > 10) {
     status = 'moderate';
   }
   return { delaySeconds, delayPercent, status };

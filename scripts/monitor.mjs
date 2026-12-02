@@ -66,7 +66,7 @@ const NTFY_TOKEN = cleanSecret(process.env.NTFY_TOKEN);
 const TOMTOM_API_KEY = cleanSecret(process.env.TOMTOM_API_KEY);
 const GOOGLE_MAPS_API_KEY = cleanSecret(process.env.GOOGLE_MAPS_API_KEY);
 const CUSTOM_RSS_FEEDS = cleanSecret(process.env.CUSTOM_RSS_FEEDS);
-const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || 5);
+const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || 10);
 const ALERT_MAX_AGE_HOURS = Number(process.env.ALERT_MAX_AGE_HOURS || 12);
 const DRY_RUN = process.env.DRY_RUN === 'true';
 const SEND_TEST = process.env.SEND_TEST === 'true';
@@ -1092,6 +1092,7 @@ function loadState() {
         lastHash: parsed.lastHash || '',
         lastDispatchedAt: parsed.lastDispatchedAt || null,
         seenTweetIds: Array.isArray(parsed.seenTweetIds) ? parsed.seenTweetIds : [],
+        seenRssIds: Array.isArray(parsed.seenRssIds) ? parsed.seenRssIds : [],
         lastTweetSyncAt: parsed.lastTweetSyncAt || null,
         activeCongestions:
           parsed.activeCongestions && typeof parsed.activeCongestions === 'object'
@@ -1106,6 +1107,7 @@ function loadState() {
     lastHash: '',
     lastDispatchedAt: null,
     seenTweetIds: [],
+    seenRssIds: [],
     lastTweetSyncAt: null,
     activeCongestions: {},
   };
@@ -1159,7 +1161,7 @@ async function publishNtfy({ title, message, priority = 4, tags = ['rotating_lig
   if (!res.ok) {
     throw new Error(`ntfy dispatch failed with HTTP ${res.status}`);
   }
-  console.log(`[ntfy] Alert dispatched to ${safeServer}/${NTFY_TOPIC}`);
+  console.log(`[ntfy] Alert dispatched to ${safeServer}/${NTFY_TOPIC}: "${headers.Title}"`);
 }
 
 async function main() {
@@ -1167,7 +1169,7 @@ async function main() {
     `=== Twin Cities 24/7 Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
   );
   console.log(
-    `Providers active: Google Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? 'ON — 1 call/run = 2,880/mo < 5,000 free cap' : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON), Open RSS/News Feeds (ON) | Delay Alert Threshold: >${DELAY_THRESHOLD_PCT}%`
+    `Providers active: Google Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? 'ON — 1 call/run = 2,880/mo < 5,000 free cap' : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON), Open RSS/News Feeds (ON) | Delay Alert Threshold: >${DELAY_THRESHOLD_PCT}% (separate per-route notifications)`
   );
 
   const prev = loadState();
@@ -1178,7 +1180,7 @@ async function main() {
   if (SEND_TEST) {
     await publishNtfy({
       title: 'Twin Cities Traffic & @shaheryarhassan X Watch — Active',
-      message: `Test alert from your standalone GitHub Actions monitor (checking @shaheryarhassan tweets + 24/7 single-call batched Google Routes across all 8 Rawalpindi/Islamabad corridors in both directions with >${DELAY_THRESHOLD_PCT}% delay & congestion-cleared alerts).`,
+      message: `Test alert from your standalone GitHub Actions monitor (checking @shaheryarhassan tweets + 24/7 single-call batched Google Routes across all 8 Rawalpindi/Islamabad corridors in both directions with >${DELAY_THRESHOLD_PCT}% delay & separate per-route ntfy notifications).`,
       priority: 3,
       tags: ['white_check_mark', 'car'],
     });
@@ -1209,7 +1211,7 @@ async function main() {
         ? 'ROAD CLOSED'
         : metric.delayPct >= 40
           ? 'SEVERE CONGESTION'
-          : metric.delayPct >= 15
+          : metric.delayPct >= 20
             ? 'HEAVY TRAFFIC'
             : 'TRAFFIC DELAY';
 
@@ -1219,11 +1221,18 @@ async function main() {
 
       const item = {
         key: legKey,
+        corridorName: metric.corridorName,
+        directionLabel: metric.directionLabel,
         corridor: `${metric.corridorName} (${metric.directionLabel})`,
         urgent: metric.closed || metric.delayPct >= 25,
+        closed: Boolean(metric.closed),
         severity,
         detail,
         delayPct: metric.delayPct,
+        liveMin: metric.liveMin,
+        baseMin: metric.baseMin,
+        alternate: metric.alternate,
+        source: metric.source,
       };
       currentlyCongestedAll.push(item);
 
@@ -1255,102 +1264,111 @@ async function main() {
         };
       }
     } else if (prevRecord) {
-      // Only clear a Google Routes congestion when Google Routes itself confirms <= threshold
-      // (TomTom does not have live traffic probe feeds in Pakistan and always reports 0% delay).
       if (prevRecord.source === 'Google Routes' && metric.source !== 'Google Routes') {
         continue;
       }
-      // Congestion dropped back to <= DELAY_THRESHOLD_PCT (<= 5%)!
-      clearedCongestions.push({
-        key: legKey,
-        corridor: `${metric.corridorName} (${metric.directionLabel})`,
-        detail: `Traffic flowing normally at ${metric.liveMin} min (delay dropped from +${prevRecord.delayPct}% down to +${metric.delayPct}% via ${metric.source}).`,
-      });
+      // Only send a CLEARED notification if this route previously exceeded the current threshold (>10%)
+      const prevPeakPct = Math.max(prevRecord.delayPct || 0, prevRecord.lastNotifiedDelayPct || 0);
+      if (prevPeakPct > DELAY_THRESHOLD_PCT) {
+        clearedCongestions.push({
+          key: legKey,
+          corridorName: metric.corridorName,
+          directionLabel: metric.directionLabel,
+          corridor: `${metric.corridorName} (${metric.directionLabel})`,
+          liveMin: metric.liveMin,
+          baseMin: metric.baseMin,
+          prevDelayPct: prevRecord.delayPct,
+          delayPct: metric.delayPct,
+          source: metric.source,
+          detail: `Traffic flowing normally at ${metric.liveMin} min (delay dropped from +${prevRecord.delayPct}% down to +${metric.delayPct}% via ${metric.source}).`,
+        });
+      }
       delete activeCongestions[legKey];
     }
   }
 
   prev.activeCongestions = activeCongestions;
 
-  // 1. Send "Traffic Congestion Cleared" notification if any previously congested corridor leg has cleared
-  if (clearedCongestions.length > 0) {
-    const clearLines = [
-      `Traffic congestion has cleared (delay now <= ${DELAY_THRESHOLD_PCT}%):`,
-      ...clearedCongestions.map((c) => `• [CLEARED] ${c.corridor}: ${c.detail}`),
-    ];
-    if (currentlyCongestedAll.length > 0) {
-      clearLines.push('');
-      clearLines.push('Still experiencing delay:');
-      for (const rem of currentlyCongestedAll.slice(0, 5)) {
-        clearLines.push(`• [${rem.severity}] ${rem.corridor}: +${rem.delayPct}%`);
-      }
-    }
+  // 1. Send a SEPARATE ntfy notification for each route where congestion has cleared (<= 10%)
+  for (const c of clearedCongestions) {
+    const clearBody = [
+      `Route: ${c.corridorName}`,
+      `Direction: ${c.directionLabel}`,
+      `Status: Congestion Cleared (now +${c.delayPct}%, <= ${DELAY_THRESHOLD_PCT}% threshold)`,
+      `Travel Time: ${c.liveMin} min live vs ${c.baseMin} min normal (down from +${c.prevDelayPct}%)`,
+      `Source: ${c.source}`,
+    ].join('\n');
+
     await publishNtfy({
-      title: 'RWP/ISB Traffic Congestion Cleared',
-      message: clearLines.join('\n'),
+      title: `CLEARED: ${c.corridorName} (${c.directionLabel})`,
+      message: clearBody,
       priority: 3,
       tags: ['green_circle', 'car'],
     });
-    console.log(`[ntfy] Dispatched congestion-cleared alert for ${clearedCongestions.length} corridor leg(s).`);
+    console.log(`[ntfy] Sent separate congestion-cleared alert for ${c.corridor}`);
   }
 
-  // 2. Send Traffic Congestion / Roadblock Alert when >5% delay or new RSS roadblock is detected
-  if (newlyOrWorsenedCongested.length === 0 && rssAlerts.length === 0) {
-    saveState(prev);
-    console.log(
-      `No new >${DELAY_THRESHOLD_PCT}% corridor delays or roadblocks to report (active congested legs: ${currentlyCongestedAll.length}, cleared legs: ${clearedCongestions.length}, new @${X_TARGET_USER} tweets: ${tweetSentCount}).`
-    );
-    return;
+  // 2. Send a SEPARATE ntfy notification for each route experiencing >10% delay (or road closure)
+  for (const f of newlyOrWorsenedCongested) {
+    const delayLabel = f.closed ? 'ROAD CLOSED' : `+${f.delayPct}% Delay`;
+    const routeBody = [
+      `Route: ${f.corridorName}`,
+      `Direction: ${f.directionLabel}`,
+      `Status: ${f.severity} (${delayLabel}, >${DELAY_THRESHOLD_PCT}% threshold)`,
+      f.closed
+        ? `Condition: No drivable route returned by ${f.source}`
+        : `Travel Time: ${f.liveMin} min live vs ${f.baseMin} min normal (+${f.delayPct}% expected delay)`,
+      `Suggested Alternate: ${f.alternate}`,
+      `Source: ${f.source}`,
+    ].join('\n');
+
+    await publishNtfy({
+      title: `[${f.severity}] ${f.corridorName} (${delayLabel})`,
+      message: routeBody,
+      priority: f.urgent ? 5 : 4,
+      tags: f.urgent ? ['rotating_light', 'no_entry'] : ['warning', 'car'],
+    });
+    console.log(`[ntfy] Sent separate route congestion alert for ${f.corridor} (+${f.delayPct}%)`);
   }
 
-  const lines = [];
-  const trafficToReport =
-    newlyOrWorsenedCongested.length > 0 ? newlyOrWorsenedCongested : currentlyCongestedAll;
+  // 3. Send a SEPARATE ntfy notification for any new RSS roadblock / traffic police advisory
+  const seenRssSet = new Set(Array.isArray(prev.seenRssIds) ? prev.seenRssIds : []);
+  let rssSentCount = 0;
+  for (const a of rssAlerts) {
+    const rssKey = crypto.createHash('sha1').update(`${a.corridorId}:${a.title}`).digest('hex').slice(0, 16);
+    if (seenRssSet.has(rssKey)) continue;
+    seenRssSet.add(rssKey);
 
-  if (trafficToReport.length > 0) {
-    lines.push(`Live Bidirectional Traffic Delays (>${DELAY_THRESHOLD_PCT}% Expected Delay):`);
-    for (const f of trafficToReport.slice(0, 10)) {
-      lines.push(`• [${f.severity}] ${f.corridor}: ${f.detail}`);
-    }
+    const rssBody = [
+      `Route: ${a.corridorName}`,
+      `Category: ${a.category}`,
+      `Advisory: ${a.title}`,
+      `Source: ${a.source}`,
+      a.link ? `Link: ${a.link}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    await publishNtfy({
+      title: `[${a.category}] ${a.corridorName} — Traffic Advisory`,
+      message: rssBody,
+      priority: a.urgent ? 5 : 4,
+      tags: a.urgent ? ['rotating_light', 'no_entry'] : ['warning', 'newspaper'],
+      clickUrl: a.link || '',
+    });
+    rssSentCount += 1;
+    console.log(`[ntfy] Sent separate RSS advisory alert for ${a.corridorName}: ${a.title}`);
+  }
+  prev.seenRssIds = Array.from(seenRssSet).slice(-300);
+
+  if (newlyOrWorsenedCongested.length > 0 || clearedCongestions.length > 0 || rssSentCount > 0) {
+    prev.lastDispatchedAt = nowIso;
   }
 
-  if (rssAlerts.length > 0) {
-    if (lines.length > 0) lines.push('');
-    lines.push('Roadblock, VIP & Traffic Police Advisories:');
-    for (const a of rssAlerts.slice(0, 5)) {
-      lines.push(`• [${a.category}] ${a.corridorName}: ${a.title} (${a.source})`);
-    }
-  }
-
-  const message = lines.join('\n');
-  const hash = crypto.createHash('sha256').update(message).digest('hex');
-  const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000;
-  const lastTime = prev.lastDispatchedAt ? Date.parse(prev.lastDispatchedAt) : 0;
-
-  if (newlyOrWorsenedCongested.length === 0 && prev.lastHash === hash && lastTime > twoHoursAgo) {
-    saveState(prev);
-    console.log('Duplicate advisory signature within 2-hour window — suppressing resend.');
-    return;
-  }
-
-  const hasUrgent =
-    rssAlerts.some((a) => a.urgent) || trafficToReport.some((f) => f.urgent);
-
-  const title = hasUrgent
-    ? 'RWP/ISB Traffic Congestion / Roadblock Alert'
-    : `RWP/ISB Traffic Delay Alert (>${DELAY_THRESHOLD_PCT}% Expected Delay)`;
-
-  await publishNtfy({
-    title,
-    message,
-    priority: hasUrgent ? 5 : 4,
-    tags: hasUrgent ? ['rotating_light', 'no_entry'] : ['warning', 'car'],
-    clickUrl: rssAlerts[0]?.link || '',
-  });
-
-  prev.lastHash = hash;
-  prev.lastDispatchedAt = nowIso;
   saveState(prev);
+  console.log(
+    `Run complete: ${newlyOrWorsenedCongested.length} separate route delay alert(s) sent, ${clearedCongestions.length} separate route cleared alert(s) sent, ${rssSentCount} RSS advisory alert(s) sent, ${tweetSentCount} @${X_TARGET_USER} tweet(s) sent (active congested legs >${DELAY_THRESHOLD_PCT}%: ${currentlyCongestedAll.length}).`
+  );
 }
 
 main().catch((err) => {

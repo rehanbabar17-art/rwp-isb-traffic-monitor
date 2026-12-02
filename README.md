@@ -13,7 +13,7 @@
    - Google's `Routes: Compute Routes Pro` (`TRAFFIC_AWARE`) allows up to **25 intermediate waypoints** in a single `computeRoutes` HTTP request and provides **5,000 free calls/month**.
    - `scripts/monitor.mjs` chains all 8 bidirectional corridors (16 directional legs: `Outbound A → B` and `Inbound B → A`) into **1 single multi-waypoint `computeRoutes` request per run** (22 intermediate stopovers).
    - Running every 15 minutes **24/7 (both peak and off-peak hours, 96 runs/day)** consumes only **`96 × 1 = 96 calls/day ≈ 2,880 calls/month`** — only **57%** of Google's 5,000/month free tier!
-3. **Congestion (`>5%` Delay) & Congestion-Cleared (`<=5%`) Push Alerts:** Tracks active congestion per corridor and direction in `.monitor-state.json` via Actions Cache. Sends an immediate `ntfy` alert whenever any journey expects **more than 5% delay**, and sends an automatic **`RWP/ISB Traffic Congestion Cleared`** `ntfy` alert as soon as that corridor returns to normal flow (`<=5%` delay).
+3. **Per-Route Congestion (`>10%` Delay) & Congestion-Cleared (`<=10%`) Push Alerts:** Tracks active congestion per corridor and direction in `.monitor-state.json` via Actions Cache. Sends a **separate `ntfy` notification for each route** whenever any journey expects **more than 10% delay**, and sends a **separate `CLEARED: <Route>` `ntfy` notification** for each route as soon as that corridor returns to normal flow (`<=10%` delay).
 
 ## Monitored Focus Corridors
 
@@ -40,10 +40,9 @@ Configure under **Settings → Secrets and variables → Actions**:
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
 | `NTFY_TOPIC` | Secret | Required | Your private pseudorandom commuter alert topic |
-| `GOOGLE_MAPS_API_KEY` | Secret | Recommended | Direct Google Cloud API key with **Routes API** enabled (runs automatically during Pakistan Peak Hours: `07:30–10:00` & `16:30–19:00 PKT`) |
-| `TOMTOM_API_KEY` | Secret | Recommended (Free tier) | TomTom Routing API key (runs on every 15-min run 24/7; 768 req/day vs 2,500 free req/day cap) |
+| `GOOGLE_MAPS_API_KEY` | Secret | Recommended | Direct Google Cloud API key with **Routes API** enabled (runs on every 15-min run 24/7 using 1 batched multi-waypoint call/run = 2,880 calls/month < 5,000 free cap) |
 | `CUSTOM_RSS_FEEDS` | Variable | Optional | Comma-separated HTTPS RSS/Atom URLs (e.g., RSS bridges for CAOTG Facebook, `@ICT_Police`, `@ctprwp`) |
-| `DELAY_THRESHOLD_PCT` | Variable | Optional (default `5`) | Minimum expected journey delay % (`>5%`) to trigger congestion alerts and `<=5%` to trigger congestion-cleared alerts |
+| `DELAY_THRESHOLD_PCT` | Variable | Optional (default `10`) | Minimum expected journey delay % (`>10%`) to trigger separate per-route congestion alerts and `<=10%` to trigger separate per-route congestion-cleared alerts |
 | `ALERT_MAX_AGE_HOURS` | Variable | Optional (default `12`) | Maximum age in hours for news/social advisories |
 | `NTFY_SERVER` | Secret | Optional (default `https://ntfy.sh`) | Custom HTTPS ntfy server if self-hosted |
 | `NTFY_TOKEN` | Secret | Optional | Bearer token if publishing to a protected ntfy topic |
