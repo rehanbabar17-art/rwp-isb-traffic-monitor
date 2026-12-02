@@ -9,9 +9,10 @@
 1. **Live `@shaheryarhassan` (CAOTG) X/Twitter Tweet Forwarder (`x-tweet-fetcher` Methodology) + Open Pakistan RSS Feeds (Zero API Keys Required):**
    - Uses the [`ythx-101/x-tweet-fetcher`](https://github.com/ythx-101/x-tweet-fetcher) multi-backend architecture (Nitter / Browser Snapshot timeline discovery + FxTwitter API hydration `api.fxtwitter.com`) to fetch every new tweet from [`https://x.com/shaheryarhassan`](https://x.com/shaheryarhassan?lang=en) (#ChampAlertsOnTheGo / #CAOTG) without X login or paid X API keys, sending each new tweet straight to your `ntfy` topic with a one-tap link and 500-ID incremental cache deduplication.
    - Also queries open real-time Pakistan news & traffic advisory RSS feeds (Google News PK live queries for CAOTG / ITP / CTP / Twin Cities roadblocks & VIP plans, plus Dawn, Geo News, and Express Tribune RSS).
-2. **Live Bidirectional Road Speed, Delay (`>5%`) & Congestion-Cleared Telemetry:**
-   - **TomTom Routing API v1 (Runs on EVERY 15-min run, 24/7):** Checks both carriageways (`Outbound A → B` and `Inbound B → A`) across all 8 corridors (`8 calls × 96 runs/day = 768 calls/day`, well within TomTom's `2,500/day` free tier).
-   - **Google Cloud Routes API v2 (Runs ONLY during Pakistan Peak Traffic Hours):** Checks both carriageways (`A → B → A` two-leg `TRAFFIC_AWARE`) on every 15-minute run during Pakistan Morning Peak (`07:30–10:00 PKT`) and Evening Peak (`16:30–19:00 PKT`) = `20 runs/day × 8 calls = 160 calls/day ≈ 4,800 calls/month`, staying safely inside Google's `5,000/month` free tier.
+2. **24/7 Live Bidirectional Google Maps Routes API v2 (`2,880 calls/month < 5,000 free tier`):**
+   - Google's `Routes: Compute Routes Pro` (`TRAFFIC_AWARE`) allows up to **25 intermediate waypoints** in a single `computeRoutes` HTTP request and provides **5,000 free calls/month**.
+   - `scripts/monitor.mjs` chains all 8 bidirectional corridors (16 directional legs: `Outbound A → B` and `Inbound B → A`) into **1 single multi-waypoint `computeRoutes` request per run** (22 intermediate stopovers).
+   - Running every 15 minutes **24/7 (both peak and off-peak hours, 96 runs/day)** consumes only **`96 × 1 = 96 calls/day ≈ 2,880 calls/month`** — only **57%** of Google's 5,000/month free tier!
 3. **Congestion (`>5%` Delay) & Congestion-Cleared (`<=5%`) Push Alerts:** Tracks active congestion per corridor and direction in `.monitor-state.json` via Actions Cache. Sends an immediate `ntfy` alert whenever any journey expects **more than 5% delay**, and sends an automatic **`RWP/ISB Traffic Congestion Cleared`** `ntfy` alert as soon as that corridor returns to normal flow (`<=5%` delay).
 
 ## Monitored Focus Corridors
