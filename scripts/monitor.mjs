@@ -59,12 +59,20 @@ function cleanSecret(val) {
   return s.startsWith('REPLACE_WITH_') ? '' : s;
 }
 
+function normalizeEvalMode(val) {
+  const m = String(val || 'percent').trim().toLowerCase();
+  if (m === 'minutes' || m === 'both' || m === 'either' || m === 'percent') return m;
+  return 'percent';
+}
+
 const STATE_FILE = path.resolve(process.cwd(), '.monitor-state.json');
 const NTFY_SERVER = (cleanSecret(process.env.NTFY_SERVER) || 'https://ntfy.sh').replace(/\/+$/, '');
 const NTFY_TOPIC = cleanSecret(process.env.NTFY_TOPIC);
 const NTFY_TOKEN = cleanSecret(process.env.NTFY_TOKEN);
 const GOOGLE_MAPS_API_KEY = cleanSecret(process.env.GOOGLE_MAPS_API_KEY);
 const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || 10);
+const DELAY_THRESHOLD_MIN = Number(process.env.DELAY_THRESHOLD_MIN || 3);
+const DELAY_EVAL_MODE = normalizeEvalMode(process.env.DELAY_EVAL_MODE || 'percent');
 const DRY_RUN = process.env.DRY_RUN === 'true';
 const SEND_TEST = process.env.SEND_TEST === 'true';
 const FORCE_GOOGLE_PROBE = process.env.FORCE_GOOGLE_PROBE === 'true';
@@ -73,6 +81,22 @@ const X_TARGET_USER = (cleanSecret(process.env.X_TARGET_USER) || 'shaheryarhassa
 const XTF_NITTER = cleanSecret(process.env.XTF_NITTER || process.env.NITTER_URL);
 const XTF_USER_AGENT = 'x-tweet-fetcher/3.1.0';
 const XTF_CACHE_MAX = 500;
+
+function isDelayExceeded(delayPct, delaySec) {
+  const pctHit = Number(delayPct || 0) > DELAY_THRESHOLD_PCT;
+  const minHit = Number(delaySec || 0) >= DELAY_THRESHOLD_MIN * 60;
+  if (DELAY_EVAL_MODE === 'minutes') return minHit;
+  if (DELAY_EVAL_MODE === 'both') return pctHit && minHit;
+  if (DELAY_EVAL_MODE === 'either') return pctHit || minHit;
+  return pctHit;
+}
+
+function formatThresholdRule() {
+  if (DELAY_EVAL_MODE === 'minutes') return `>=+${DELAY_THRESHOLD_MIN} min (Only Minutes)`;
+  if (DELAY_EVAL_MODE === 'both') return `>+${DELAY_THRESHOLD_PCT}% AND >=+${DELAY_THRESHOLD_MIN} min (Both)`;
+  if (DELAY_EVAL_MODE === 'either') return `>+${DELAY_THRESHOLD_PCT}% OR >=+${DELAY_THRESHOLD_MIN} min (Either)`;
+  return `>+${DELAY_THRESHOLD_PCT}% (Only %)`;
+}
 
 const CORRIDORS = [
   {
@@ -241,11 +265,12 @@ function recordGoogleLegMetric(corridor, dirKey, dirLabel, leg, legMetrics, find
 
   const delaySec = Math.max(0, liveSec - staticSec);
   const delayPct = Math.round((delaySec / staticSec) * 100);
+  const delayMin = Math.round((delaySec / 60) * 10) / 10;
   const liveMin = Math.max(1, Math.round(liveSec / 60));
   const staticMin = Math.max(1, Math.round(staticSec / 60));
 
   console.log(
-    `[Google Routes] ${corridor.name} [${dirLabel}]: ${liveMin}m live vs ${staticMin}m normal (+${delayPct}%)`
+    `[Google Routes] ${corridor.name} [${dirLabel}]: ${liveMin}m live vs ${staticMin}m normal (+${delayPct}% / +${delayMin}m)`
   );
 
   legMetrics[dirKey] = {
@@ -255,6 +280,7 @@ function recordGoogleLegMetric(corridor, dirKey, dirLabel, leg, legMetrics, find
     directionLabel: dirLabel,
     delayPct,
     delaySec,
+    delayMin,
     liveMin,
     baseMin: staticMin,
     closed: false,
@@ -262,18 +288,18 @@ function recordGoogleLegMetric(corridor, dirKey, dirLabel, leg, legMetrics, find
     alternate: corridor.alternate,
   };
 
-  if (delayPct > DELAY_THRESHOLD_PCT) {
+  if (isDelayExceeded(delayPct, delaySec)) {
     findings.push({
       key: dirKey,
       corridor: `${corridor.name} (${dirLabel})`,
-      urgent: delayPct >= 35,
+      urgent: delayPct >= 35 || delaySec >= 10 * 60,
       severity:
-        delayPct >= 50
+        delayPct >= 50 || delaySec >= 15 * 60
           ? 'SEVERE DELAY / BLOCKED'
-          : delayPct >= 20
+          : delayPct >= 20 || delaySec >= 6 * 60
             ? 'HEAVY TRAFFIC'
             : 'MODERATE DELAY',
-      detail: `${liveMin} min live (normal ${staticMin} min, +${delayPct}% delay via Google). Alt: ${corridor.alternate}`,
+      detail: `${liveMin} min live (normal ${staticMin} min, +${delayPct}% / +${delayMin} min delay via Google). Alt: ${corridor.alternate}`,
     });
   }
 }
@@ -874,11 +900,12 @@ async function publishNtfy({ title, message, priority = 4, tags = ['rotating_lig
 }
 
 async function main() {
+  const ruleText = formatThresholdRule();
   console.log(
     `=== Twin Cities 24/7 Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
   );
   console.log(
-    `Sources active: Google Maps Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? `ON — 1 call/run across ${CORRIDORS.length} corridors (18 legs) = 2,880/mo < 5,000 free cap` : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON) | Delay Alert Threshold: >${DELAY_THRESHOLD_PCT}% (separate per-route notifications)`
+    `Sources active: Google Maps Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? `ON — 1 call/run across ${CORRIDORS.length} corridors (18 legs) = 2,880/mo < 5,000 free cap` : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON) | Active Alert Rule: ${ruleText} (separate per-route notifications)`
   );
 
   const prev = loadState();
@@ -889,7 +916,7 @@ async function main() {
   if (SEND_TEST) {
     await publishNtfy({
       title: 'Twin Cities Traffic & @shaheryarhassan X Watch — Active',
-      message: `Test alert from your standalone GitHub Actions monitor (following @shaheryarhassan X updates + 24/7 single-call batched Google Maps Routes across all ${CORRIDORS.length} Rawalpindi/Islamabad corridors in both directions with >${DELAY_THRESHOLD_PCT}% delay & separate per-route ntfy notifications).`,
+      message: `Test alert from your standalone GitHub Actions monitor (following @shaheryarhassan X updates + 24/7 single-call batched Google Maps Routes across all ${CORRIDORS.length} Rawalpindi/Islamabad corridors in both directions with rule [${ruleText}] & separate per-route ntfy notifications).`,
       priority: 3,
       tags: ['white_check_mark', 'car'],
     });
@@ -911,32 +938,38 @@ async function main() {
   const nowMs = Date.now();
 
   for (const [legKey, metric] of Object.entries(combinedLegMetrics)) {
-    const isCongested = metric.closed || metric.delayPct > DELAY_THRESHOLD_PCT;
+    const delayMin =
+      typeof metric.delayMin === 'number'
+        ? metric.delayMin
+        : Math.round(((metric.delaySec || 0) / 60) * 10) / 10;
+    const isCongested = metric.closed || isDelayExceeded(metric.delayPct, metric.delaySec);
     const prevRecord = activeCongestions[legKey];
 
     if (isCongested) {
       const severity = metric.closed
         ? 'ROAD CLOSED'
-        : metric.delayPct >= 40
+        : metric.delayPct >= 40 || (metric.delaySec || 0) >= 12 * 60
           ? 'SEVERE CONGESTION'
-          : metric.delayPct >= 20
+          : metric.delayPct >= 20 || (metric.delaySec || 0) >= 6 * 60
             ? 'HEAVY TRAFFIC'
             : 'TRAFFIC DELAY';
 
       const detail = metric.closed
         ? `No drivable route returned (${metric.source}). Alt: ${metric.alternate}`
-        : `${metric.liveMin} min live vs ${metric.baseMin} min normal (+${metric.delayPct}% expected delay via ${metric.source}). Alt: ${metric.alternate}`;
+        : `${metric.liveMin} min live vs ${metric.baseMin} min normal (+${metric.delayPct}% / +${delayMin} min expected delay via ${metric.source}). Alt: ${metric.alternate}`;
 
       const item = {
         key: legKey,
         corridorName: metric.corridorName,
         directionLabel: metric.directionLabel,
         corridor: `${metric.corridorName} (${metric.directionLabel})`,
-        urgent: metric.closed || metric.delayPct >= 25,
+        urgent: metric.closed || metric.delayPct >= 25 || (metric.delaySec || 0) >= 8 * 60,
         closed: Boolean(metric.closed),
         severity,
         detail,
         delayPct: metric.delayPct,
+        delaySec: metric.delaySec || 0,
+        delayMin,
         liveMin: metric.liveMin,
         baseMin: metric.baseMin,
         alternate: metric.alternate,
@@ -947,7 +980,9 @@ async function main() {
       const lastNotifiedMs = prevRecord?.lastNotifiedAt ? Date.parse(prevRecord.lastNotifiedAt) : 0;
       const minutesSinceNotified = (nowMs - lastNotifiedMs) / 60000;
       const worsenedSignificantly =
-        prevRecord && metric.delayPct - (prevRecord.lastNotifiedDelayPct || prevRecord.delayPct || 0) >= 10;
+        prevRecord &&
+        (metric.delayPct - (prevRecord.lastNotifiedDelayPct || prevRecord.delayPct || 0) >= 10 ||
+          (metric.delaySec || 0) - (prevRecord.lastNotifiedDelaySec || prevRecord.delaySec || 0) >= 180);
 
       if (!prevRecord || worsenedSignificantly || minutesSinceNotified >= 60) {
         newlyOrWorsenedCongested.push(item);
@@ -955,7 +990,10 @@ async function main() {
           corridorName: metric.corridorName,
           directionLabel: metric.directionLabel,
           delayPct: metric.delayPct,
+          delaySec: metric.delaySec || 0,
+          delayMin,
           lastNotifiedDelayPct: metric.delayPct,
+          lastNotifiedDelaySec: metric.delaySec || 0,
           liveMin: metric.liveMin,
           baseMin: metric.baseMin,
           source: metric.source,
@@ -966,6 +1004,8 @@ async function main() {
         activeCongestions[legKey] = {
           ...prevRecord,
           delayPct: metric.delayPct,
+          delaySec: metric.delaySec || 0,
+          delayMin,
           liveMin: metric.liveMin,
           baseMin: metric.baseMin,
           source: metric.source,
@@ -975,9 +1015,9 @@ async function main() {
       if (prevRecord.source === 'Google Routes' && metric.source !== 'Google Routes') {
         continue;
       }
-      // Only send a CLEARED notification if this route previously exceeded the current threshold (>10%)
       const prevPeakPct = Math.max(prevRecord.delayPct || 0, prevRecord.lastNotifiedDelayPct || 0);
-      if (prevPeakPct > DELAY_THRESHOLD_PCT) {
+      const prevPeakSec = Math.max(prevRecord.delaySec || 0, prevRecord.lastNotifiedDelaySec || 0);
+      if (isDelayExceeded(prevPeakPct, prevPeakSec)) {
         clearedCongestions.push({
           key: legKey,
           corridorName: metric.corridorName,
@@ -986,9 +1026,11 @@ async function main() {
           liveMin: metric.liveMin,
           baseMin: metric.baseMin,
           prevDelayPct: prevRecord.delayPct,
+          prevDelayMin: prevRecord.delayMin ?? Math.round(((prevRecord.delaySec || 0) / 60) * 10) / 10,
           delayPct: metric.delayPct,
+          delayMin,
           source: metric.source,
-          detail: `Traffic flowing normally at ${metric.liveMin} min (delay dropped from +${prevRecord.delayPct}% down to +${metric.delayPct}% via ${metric.source}).`,
+          detail: `Traffic flowing normally at ${metric.liveMin} min (delay dropped from +${prevRecord.delayPct}% down to +${metric.delayPct}% / +${delayMin} min via ${metric.source}).`,
         });
       }
       delete activeCongestions[legKey];
@@ -997,13 +1039,13 @@ async function main() {
 
   prev.activeCongestions = activeCongestions;
 
-  // 1. Send a SEPARATE ntfy notification for each route where congestion has cleared (<= 10%)
+  // 1. Send a SEPARATE ntfy notification for each route where congestion has cleared
   for (const c of clearedCongestions) {
     const clearBody = [
       `Route: ${c.corridorName}`,
       `Direction: ${c.directionLabel}`,
-      `Status: Congestion Cleared (now +${c.delayPct}%, <= ${DELAY_THRESHOLD_PCT}% threshold)`,
-      `Travel Time: ${c.liveMin} min live vs ${c.baseMin} min normal (down from +${c.prevDelayPct}%)`,
+      `Status: Congestion Cleared (now +${c.delayPct}% / +${c.delayMin} min; threshold rule: ${ruleText})`,
+      `Travel Time: ${c.liveMin} min live vs ${c.baseMin} min normal (down from +${c.prevDelayPct}% / +${c.prevDelayMin} min)`,
       `Source: ${c.source}`,
     ].join('\n');
 
@@ -1016,16 +1058,16 @@ async function main() {
     console.log(`[ntfy] Sent separate congestion-cleared alert for ${c.corridor}`);
   }
 
-  // 2. Send a SEPARATE ntfy notification for each route experiencing >10% delay (or road closure)
+  // 2. Send a SEPARATE ntfy notification for each route exceeding the active threshold rule
   for (const f of newlyOrWorsenedCongested) {
-    const delayLabel = f.closed ? 'ROAD CLOSED' : `+${f.delayPct}% Delay`;
+    const delayLabel = f.closed ? 'ROAD CLOSED' : `+${f.delayPct}% / +${f.delayMin} min`;
     const routeBody = [
       `Route: ${f.corridorName}`,
       `Direction: ${f.directionLabel}`,
-      `Status: ${f.severity} (${delayLabel}, >${DELAY_THRESHOLD_PCT}% threshold)`,
+      `Status: ${f.severity} (${delayLabel}; rule: ${ruleText})`,
       f.closed
         ? `Condition: No drivable route returned by ${f.source}`
-        : `Travel Time: ${f.liveMin} min live vs ${f.baseMin} min normal (+${f.delayPct}% expected delay)`,
+        : `Travel Time: ${f.liveMin} min live vs ${f.baseMin} min normal (+${f.delayPct}% / +${f.delayMin} min expected delay)`,
       `Suggested Alternate: ${f.alternate}`,
       `Source: ${f.source}`,
     ].join('\n');
@@ -1036,7 +1078,7 @@ async function main() {
       priority: f.urgent ? 5 : 4,
       tags: f.urgent ? ['rotating_light', 'no_entry'] : ['warning', 'car'],
     });
-    console.log(`[ntfy] Sent separate route congestion alert for ${f.corridor} (+${f.delayPct}%)`);
+    console.log(`[ntfy] Sent separate route congestion alert for ${f.corridor} (${delayLabel})`);
   }
 
   if (newlyOrWorsenedCongested.length > 0 || clearedCongestions.length > 0) {
@@ -1045,7 +1087,7 @@ async function main() {
 
   saveState(prev);
   console.log(
-    `Run complete: ${newlyOrWorsenedCongested.length} separate route delay alert(s) sent, ${clearedCongestions.length} separate route cleared alert(s) sent, ${tweetSentCount} @${X_TARGET_USER} tweet(s) sent (active congested legs >${DELAY_THRESHOLD_PCT}%: ${currentlyCongestedAll.length}).`
+    `Run complete: ${newlyOrWorsenedCongested.length} separate route delay alert(s) sent, ${clearedCongestions.length} separate route cleared alert(s) sent, ${tweetSentCount} @${X_TARGET_USER} tweet(s) sent (active congested legs [${ruleText}]: ${currentlyCongestedAll.length}).`
   );
 }
 

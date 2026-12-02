@@ -1,5 +1,49 @@
 export type TrafficSeverity = 'clear' | 'moderate' | 'heavy' | 'blocked' | 'unknown';
 
+export type DelayEvalMode = 'percent' | 'minutes' | 'both' | 'either';
+
+export interface DelayThresholdConfig {
+  delayThresholdPct: number;
+  delayThresholdMin: number;
+  delayEvalMode: DelayEvalMode;
+}
+
+export function isDelayThresholdExceeded(
+  delayPercent: number,
+  delaySeconds: number,
+  cfg: DelayThresholdConfig
+): boolean {
+  const pctExceeded = delayPercent > cfg.delayThresholdPct;
+  const minExceeded = delaySeconds >= cfg.delayThresholdMin * 60;
+  switch (cfg.delayEvalMode) {
+    case 'percent':
+      return pctExceeded;
+    case 'minutes':
+      return minExceeded;
+    case 'both':
+      return pctExceeded && minExceeded;
+    case 'either':
+      return pctExceeded || minExceeded;
+    default:
+      return pctExceeded;
+  }
+}
+
+export function formatThresholdRuleLabel(cfg: DelayThresholdConfig): string {
+  switch (cfg.delayEvalMode) {
+    case 'percent':
+      return `>+${cfg.delayThresholdPct}% delay (Only %)`;
+    case 'minutes':
+      return `>=+${cfg.delayThresholdMin} min delay (Only Min)`;
+    case 'both':
+      return `>+${cfg.delayThresholdPct}% AND >=+${cfg.delayThresholdMin} min (Both)`;
+    case 'either':
+      return `>+${cfg.delayThresholdPct}% OR >=+${cfg.delayThresholdMin} min (Either)`;
+    default:
+      return `>+${cfg.delayThresholdPct}%`;
+  }
+}
+
 export type IncidentCategory =
   | 'vip_movement'
   | 'road_block'

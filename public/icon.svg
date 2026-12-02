@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0f172a"/>
+  <rect x="44" y="44" width="424" height="424" rx="84" fill="#1e293b" stroke="#334155" stroke-width="6"/>
+  <!-- Road Highway lanes -->
+  <path d="M168 416 L220 112 L292 112 L344 416 Z" fill="#0f172a" stroke="#475569" stroke-width="6"/>
+  <line x1="256" y1="132" x2="256" y2="176" stroke="#f8fafc" stroke-width="10" stroke-linecap="round"/>
+  <line x1="256" y1="216" x2="256" y2="268" stroke="#f8fafc" stroke-width="10" stroke-linecap="round"/>
+  <line x1="256" y1="312" x2="256" y2="376" stroke="#f8fafc" stroke-width="10" stroke-linecap="round"/>
+  <!-- Traffic Signal Badges -->
+  <circle cx="144" cy="176" r="26" fill="#ef4444"/>
+  <circle cx="144" cy="256" r="26" fill="#f59e0b"/>
+  <circle cx="144" cy="336" r="26" fill="#10b981"/>
+  <!-- Radar pulse arcs on right -->
+  <path d="M352 216 A 56 56 0 0 1 352 296" fill="none" stroke="#38bdf8" stroke-width="12" stroke-linecap="round"/>
+  <path d="M378 184 A 96 96 0 0 1 378 328" fill="none" stroke="#0284c7" stroke-width="12" stroke-linecap="round"/>
+</svg>

@@ -4,6 +4,7 @@ import {
   Copy,
   ExternalLink,
   GitBranch,
+  Info,
   KeyRound,
   Play,
   RefreshCw,
@@ -11,35 +12,90 @@ import {
   Sliders,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { FOCUS_CORRIDORS } from '../shared/corridors';
+import {
+  FOCUS_CORRIDORS,
+  formatThresholdRuleLabel,
+  type DelayEvalMode,
+  type DelayThresholdConfig,
+} from '../shared/corridors';
 
 interface RepoPanelProps {
   githubRepoUrl: string;
   ntfyTopic: string;
-  delayThresholdPct: number;
+  thresholdConfig: DelayThresholdConfig;
+  githubLiveVars: Record<string, { value: string; updatedAt: string }>;
   lastGithubSyncAt: string | null;
   syncingThreshold: boolean;
   syncStatus: { type: 'success' | 'error'; text: string } | null;
-  onSyncThreshold: (nextThreshold: number, triggerRun: boolean) => Promise<void>;
+  onSyncThreshold: (nextConfig: DelayThresholdConfig, triggerRun: boolean) => Promise<void>;
 }
 
-const THRESHOLD_PRESETS = [5, 10, 15, 20, 25, 35];
+const PCT_PRESETS = [5, 10, 15, 20, 25, 35];
+const MIN_PRESETS = [2, 3, 5, 8, 10, 15];
+
+const EVAL_MODES: Array<{
+  id: DelayEvalMode;
+  title: string;
+  badge: string;
+  description: string;
+}> = [
+  {
+    id: 'percent',
+    title: 'Only % Delay',
+    badge: 'PERCENT ONLY',
+    description: 'Triggers alert when route delay percentage exceeds your % threshold (ignores minutes).',
+  },
+  {
+    id: 'minutes',
+    title: 'Only Minutes Delay',
+    badge: 'MINUTES ONLY',
+    description: 'Triggers alert when added travel time reaches your minutes threshold (ignores %).',
+  },
+  {
+    id: 'both',
+    title: 'Both (% AND Minutes)',
+    badge: 'BOTH REQUIRED',
+    description:
+      'Triggers alert only when a route exceeds BOTH the % threshold AND the minutes threshold (prevents false alerts on very short roads).',
+  },
+  {
+    id: 'either',
+    title: 'Either (% OR Minutes)',
+    badge: 'EITHER TRIGGERS',
+    description:
+      'Triggers alert whenever a route exceeds EITHER the % threshold OR the minutes threshold.',
+  },
+];
 
 export function RepoPanel({
   githubRepoUrl,
   ntfyTopic,
-  delayThresholdPct,
+  thresholdConfig,
+  githubLiveVars,
   lastGithubSyncAt,
   syncingThreshold,
   syncStatus,
   onSyncThreshold,
 }: RepoPanelProps) {
   const [copiedSecret, setCopiedSecret] = useState<string | null>(null);
-  const [draftThreshold, setDraftThreshold] = useState<number>(delayThresholdPct);
+  const [draftPct, setDraftPct] = useState<number>(thresholdConfig.delayThresholdPct);
+  const [draftMin, setDraftMin] = useState<number>(thresholdConfig.delayThresholdMin);
+  const [draftMode, setDraftMode] = useState<DelayEvalMode>(thresholdConfig.delayEvalMode);
 
   useEffect(() => {
-    setDraftThreshold(delayThresholdPct);
-  }, [delayThresholdPct]);
+    setDraftPct(thresholdConfig.delayThresholdPct);
+    setDraftMin(thresholdConfig.delayThresholdMin);
+    setDraftMode(thresholdConfig.delayEvalMode);
+  }, [thresholdConfig]);
+
+  const draftConfig: DelayThresholdConfig = {
+    delayThresholdPct: draftPct,
+    delayThresholdMin: draftMin,
+    delayEvalMode: draftMode,
+  };
+
+  const activeRuleText = formatThresholdRuleLabel(thresholdConfig);
+  const draftRuleText = formatThresholdRuleLabel(draftConfig);
 
   const secretsChecklist = [
     {
@@ -50,12 +106,24 @@ export function RepoPanel({
     {
       name: 'GOOGLE_MAPS_API_KEY',
       required: 'Configured Secret',
-      purpose: 'Enables 24/7 single-call batched Google Maps Routes API v2 traffic checks across all 9 corridors (18 directional legs).',
+      purpose:
+        'Enables 24/7 single-call batched Google Maps Routes API v2 traffic checks across all 9 corridors (18 directional legs).',
     },
     {
       name: 'DELAY_THRESHOLD_PCT',
-      required: `Synced Variable (${delayThresholdPct}%)`,
-      purpose: `GitHub Actions Repository Variable synced directly from this console (> ${delayThresholdPct}% triggers alert; <= ${delayThresholdPct}% triggers cleared alert).`,
+      required: `Live GitHub Variable (${githubLiveVars.DELAY_THRESHOLD_PCT?.value ?? thresholdConfig.delayThresholdPct}%)`,
+      purpose: 'Expected delay percentage threshold synced live from this app via GitHub Actions REST API.',
+    },
+    {
+      name: 'DELAY_THRESHOLD_MIN',
+      required: `Live GitHub Variable (${githubLiveVars.DELAY_THRESHOLD_MIN?.value ?? thresholdConfig.delayThresholdMin} min)`,
+      purpose: 'Expected delay minutes threshold synced live from this app via GitHub Actions REST API.',
+    },
+    {
+      name: 'DELAY_EVAL_MODE',
+      required: `Live GitHub Variable (${githubLiveVars.DELAY_EVAL_MODE?.value ?? thresholdConfig.delayEvalMode})`,
+      purpose:
+        'Evaluation rule mode ("percent", "minutes", "both", or "either") synced live from this app.',
     },
   ];
 
@@ -75,70 +143,147 @@ export function RepoPanel({
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <GitBranch className="h-3.5 w-3.5" />
-            GitHub Repository & Scheduled Automation
+            GitHub Repository &amp; Scheduled Automation
           </div>
           <h2 className="mt-1 text-lg font-semibold text-slate-900">
             rwp-isb-traffic-monitor
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Automated GitHub Actions workflow runs <code className="font-mono text-xs text-slate-800">scripts/monitor.mjs</code> every 15 minutes across all {FOCUS_CORRIDORS.length} corridors (18 directional legs) + <code className="font-mono text-xs text-slate-800">@shaheryarhassan</code> X updates, sending separate per-route alerts to your ntfy topic.
+            Automated GitHub Actions workflow runs{' '}
+            <code className="font-mono text-xs text-slate-800">scripts/monitor.mjs</code> every 15
+            minutes across all {FOCUS_CORRIDORS.length} corridors (18 directional legs) +{' '}
+            <code className="font-mono text-xs text-slate-800">@shaheryarhassan</code> X updates,
+            sending separate per-route alerts to your ntfy topic.
           </p>
         </div>
 
-        <a
-          href={githubRepoUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
-        >
-          Open GitHub Repository
-          <ExternalLink className="h-3.5 w-3.5" />
-        </a>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <a
+            href={`${githubRepoUrl}/settings/variables/actions`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
+          >
+            View Live Variables on GitHub
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+          <a
+            href={githubRepoUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap"
+          >
+            Open GitHub Repository
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
       </div>
 
-      {/* Interactive Delay Threshold & GitHub Sync Panel */}
+      {/* Interactive Delay Threshold & Evaluation Mode Builder */}
       <div className="border border-slate-200 bg-white p-6">
         <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-center">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
               <Sliders className="h-3.5 w-3.5" />
-              Live GitHub Actions Variable Sync (<code className="font-mono">vars.DELAY_THRESHOLD_PCT</code>)
+              Live GitHub Actions Rule Sync (
+              <code className="font-mono">DELAY_EVAL_MODE</code> ·{' '}
+              <code className="font-mono">DELAY_THRESHOLD_PCT</code> ·{' '}
+              <code className="font-mono">DELAY_THRESHOLD_MIN</code>)
             </div>
             <h3 className="mt-1 text-base font-semibold text-slate-900">
-              Adjust Expected Delay Alert Threshold & Sync with GitHub
+              Configure Delay Thresholds (% Delay, Minutes Delay, or Both) &amp; Sync Live to GitHub
             </h3>
             <p className="mt-1 text-xs text-slate-600">
-              Routes with expected delay above <strong>+{draftThreshold}%</strong> send a separate congestion notification to ntfy; routes dropping back to <strong>&le;+{draftThreshold}%</strong> send a separate congestion-cleared notification.
+              Draft Rule: <strong className="font-mono text-slate-900">{draftRuleText}</strong> —
+              Routes matching this rule dispatch a separate per-route congestion alert to ntfy, and
+              a separate cleared alert once traffic drops back below the threshold.
             </p>
           </div>
 
-          <div className="text-right">
-            <div className="text-[11px] font-medium text-slate-500">Currently Active on GitHub</div>
-            <div className="font-mono text-2xl font-bold text-slate-950 tabular-nums">
-              &gt;{delayThresholdPct}%
+          <div className="text-left sm:text-right shrink-0">
+            <div className="text-[11px] font-medium text-slate-500">Active Rule on GitHub</div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-slate-950 tabular-nums">
+              {activeRuleText}
             </div>
             {lastGithubSyncAt && (
-              <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+              <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
                 Synced {new Date(lastGithubSyncAt).toLocaleTimeString()}
               </div>
             )}
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center">
-          <div className="space-y-3 lg:col-span-7">
-            <div className="flex items-center justify-between">
-              <label htmlFor="repo-threshold-slider" className="text-xs font-semibold text-slate-700">
-                Delay Margin Percentage ({draftThreshold}%)
+        {/* Step 1: Choose Evaluation Mode (Only %, Only Minutes, Both, Either) */}
+        <div className="mt-5">
+          <div className="text-xs font-semibold text-slate-800">
+            1. Select Which Threshold Condition to Consider:
+          </div>
+          <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {EVAL_MODES.map((m) => {
+              const isSelected = draftMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setDraftMode(m.id)}
+                  className={`flex flex-col justify-between border p-3.5 text-left transition-colors ${
+                    isSelected
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-slate-50/60 text-slate-800 hover:border-slate-400 hover:bg-white'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold">{m.title}</span>
+                      <span
+                        className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 ${
+                          isSelected
+                            ? 'bg-white/15 text-white'
+                            : 'bg-slate-200/80 text-slate-700'
+                        }`}
+                      >
+                        {m.badge}
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-1.5 text-[11px] leading-relaxed ${
+                        isSelected ? 'text-slate-200' : 'text-slate-600'
+                      }`}
+                    >
+                      {m.description}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Step 2: Adjust % Delay and Minutes Delay */}
+        <div className="mt-6 grid grid-cols-1 gap-6 border-t border-slate-200 pt-5 lg:grid-cols-2">
+          {/* Percentage Delay Control */}
+          <div
+            className={`space-y-3 border p-4 transition-opacity ${
+              draftMode === 'minutes'
+                ? 'border-slate-200 bg-slate-50 opacity-60'
+                : 'border-slate-300 bg-white'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="repo-threshold-pct-slider" className="text-xs font-semibold text-slate-800">
+                2A. Percentage Delay Threshold (&gt;+{draftPct}%)
+                {draftMode === 'minutes' && (
+                  <span className="ml-1.5 font-normal text-slate-500">(Ignored in Only Minutes mode)</span>
+                )}
               </label>
-              <div className="flex items-center gap-1.5">
-                {THRESHOLD_PRESETS.map((preset) => (
+              <div className="flex flex-wrap items-center gap-1">
+                {PCT_PRESETS.map((preset) => (
                   <button
                     key={preset}
                     type="button"
-                    onClick={() => setDraftThreshold(preset)}
-                    className={`rounded border px-2 py-1 font-mono text-xs font-medium transition-colors ${
-                      draftThreshold === preset
+                    onClick={() => setDraftPct(preset)}
+                    className={`rounded border px-2 py-0.5 font-mono text-xs font-medium transition-colors ${
+                      draftPct === preset
                         ? 'border-slate-900 bg-slate-900 text-white'
                         : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                     }`}
@@ -151,49 +296,119 @@ export function RepoPanel({
 
             <div className="flex items-center gap-3">
               <input
-                id="repo-threshold-slider"
+                id="repo-threshold-pct-slider"
                 type="range"
                 min={1}
                 max={100}
                 step={1}
-                value={Math.min(100, draftThreshold)}
-                onChange={(e) => setDraftThreshold(Number(e.target.value))}
+                value={Math.min(100, draftPct)}
+                onChange={(e) => setDraftPct(Number(e.target.value))}
                 className="h-2 w-full cursor-pointer accent-slate-900"
               />
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 shrink-0">
                 <input
                   type="number"
                   min={1}
                   max={200}
-                  value={draftThreshold}
+                  value={draftPct}
                   onChange={(e) => {
                     const val = Number(e.target.value);
                     if (Number.isFinite(val)) {
-                      setDraftThreshold(Math.min(200, Math.max(1, Math.round(val))));
+                      setDraftPct(Math.min(200, Math.max(1, Math.round(val))));
                     }
                   }}
                   aria-label="Delay threshold percentage"
-                  className="w-16 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-sm font-semibold text-slate-950 focus:border-slate-900 focus:outline-none tabular-nums"
+                  className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-sm font-semibold text-slate-950 focus:border-slate-900 focus:outline-none tabular-nums"
                 />
                 <span className="font-mono text-sm font-semibold text-slate-700">%</span>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2.5 lg:col-span-5">
+          {/* Minutes Delay Control */}
+          <div
+            className={`space-y-3 border p-4 transition-opacity ${
+              draftMode === 'percent'
+                ? 'border-slate-200 bg-slate-50 opacity-60'
+                : 'border-slate-300 bg-white'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="repo-threshold-min-slider" className="text-xs font-semibold text-slate-800">
+                2B. Minutes Delay Threshold (&ge;+{draftMin} min)
+                {draftMode === 'percent' && (
+                  <span className="ml-1.5 font-normal text-slate-500">(Ignored in Only % mode)</span>
+                )}
+              </label>
+              <div className="flex flex-wrap items-center gap-1">
+                {MIN_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setDraftMin(preset)}
+                    className={`rounded border px-2 py-0.5 font-mono text-xs font-medium transition-colors ${
+                      draftMin === preset
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {preset}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <input
+                id="repo-threshold-min-slider"
+                type="range"
+                min={1}
+                max={45}
+                step={1}
+                value={Math.min(45, draftMin)}
+                onChange={(e) => setDraftMin(Number(e.target.value))}
+                className="h-2 w-full cursor-pointer accent-slate-900"
+              />
+              <div className="flex items-center gap-1 shrink-0">
+                <input
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={draftMin}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (Number.isFinite(val)) {
+                      setDraftMin(Math.min(120, Math.max(1, Math.round(val))));
+                    }
+                  }}
+                  aria-label="Delay threshold minutes"
+                  className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-sm font-semibold text-slate-950 focus:border-slate-900 focus:outline-none tabular-nums"
+                />
+                <span className="font-mono text-xs font-semibold text-slate-700">min</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Step 3: Sync Buttons */}
+        <div className="mt-5 flex flex-col justify-between gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center">
+          <div className="text-xs text-slate-600">
+            Ready to sync: <span className="font-mono font-semibold text-slate-900">{draftRuleText}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => onSyncThreshold(draftThreshold, false)}
+              onClick={() => onSyncThreshold(draftConfig, false)}
               disabled={syncingThreshold}
               className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncingThreshold ? 'animate-spin' : ''}`} />
-              {syncingThreshold ? 'Syncing with GitHub...' : `Sync +${draftThreshold}% to GitHub`}
+              {syncingThreshold ? 'Syncing with GitHub...' : 'Sync Rule to GitHub'}
             </button>
 
             <button
               type="button"
-              onClick={() => onSyncThreshold(draftThreshold, true)}
+              onClick={() => onSyncThreshold(draftConfig, true)}
               disabled={syncingThreshold}
               className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
             >
@@ -216,6 +431,59 @@ export function RepoPanel({
         )}
       </div>
 
+      {/* Clear Architecture Explanation: How Live GitHub Sync Works */}
+      <div className="border border-slate-200 bg-white p-6">
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+          <Info className="h-4 w-4 text-slate-700" />
+          Architecture Clarity
+        </div>
+        <h3 className="mt-1 text-base font-semibold text-slate-900">
+          How Live GitHub Actions Sync Works Behind the Scenes
+        </h3>
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3 text-xs">
+          <div className="border border-slate-200 bg-slate-50 p-4">
+            <div className="font-mono text-[11px] font-semibold text-slate-500">STEP 1 · IN-APP ACTION</div>
+            <div className="mt-1 font-semibold text-slate-900">Tap &ldquo;Sync Rule to GitHub&rdquo;</div>
+            <p className="mt-1.5 leading-relaxed text-slate-600">
+              Your browser or installed Chrome Mobile PWA sends your chosen{' '}
+              <code className="font-mono">% Delay</code>,{' '}
+              <code className="font-mono">Minutes Delay</code>, and{' '}
+              <code className="font-mono">Evaluation Mode</code> to this app&apos;s backend endpoint (
+              <code className="font-mono">POST /api/github/sync-threshold</code>).
+            </p>
+          </div>
+
+          <div className="border border-slate-200 bg-slate-50 p-4">
+            <div className="font-mono text-[11px] font-semibold text-slate-500">STEP 2 · GITHUB REST API</div>
+            <div className="mt-1 font-semibold text-slate-900">
+              Updates GitHub Actions Variables Instantly
+            </div>
+            <p className="mt-1.5 leading-relaxed text-slate-600">
+              The server authenticates with GitHub&apos;s official REST API (
+              <code className="font-mono">PATCH /repos/.../actions/variables/*</code>) and updates{' '}
+              <code className="font-mono">DELAY_THRESHOLD_PCT</code>,{' '}
+              <code className="font-mono">DELAY_THRESHOLD_MIN</code>, and{' '}
+              <code className="font-mono">DELAY_EVAL_MODE</code> directly on your GitHub repository. No
+              code commit or rebuild is needed.
+            </p>
+          </div>
+
+          <div className="border border-slate-200 bg-slate-50 p-4">
+            <div className="font-mono text-[11px] font-semibold text-slate-500">STEP 3 · 15-MIN RUNNER</div>
+            <div className="mt-1 font-semibold text-slate-900">
+              Injected Into Every GitHub Actions Run
+            </div>
+            <p className="mt-1.5 leading-relaxed text-slate-600">
+              Every 15 minutes (or immediately when you tap{' '}
+              <strong>Sync &amp; Run GitHub Monitor Now</strong>),{' '}
+              <code className="font-mono">traffic-monitor.yml</code> reads{' '}
+              <code className="font-mono">${'{{ vars.DELAY_* }}'}</code> from GitHub and passes them
+              into <code className="font-mono">scripts/monitor.mjs</code>.
+            </p>
+          </div>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="border border-slate-200 bg-white p-5">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
@@ -226,7 +494,9 @@ export function RepoPanel({
             */15 * * * *
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Executes every 15 minutes 24/7 via <span className="font-mono">.github/workflows/traffic-monitor.yml</span> using 1 batched Google Maps Routes API call per run (2,880 calls/mo &lt; 5,000 free cap).
+            Executes every 15 minutes 24/7 via{' '}
+            <span className="font-mono">.github/workflows/traffic-monitor.yml</span> using 1 batched
+            Google Maps Routes API call per run (2,880 calls/mo &lt; 5,000 free cap).
           </p>
         </div>
 
@@ -239,20 +509,23 @@ export function RepoPanel({
             18 Legs (9 Roads)
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Dispatches a separate <span className="font-mono">ntfy</span> notification for each congested route and each cleared route, plus every new <span className="font-mono">@shaheryarhassan</span> X post.
+            Dispatches a separate <span className="font-mono">ntfy</span> notification for each
+            congested route and each cleared route, plus every new{' '}
+            <span className="font-mono">@shaheryarhassan</span> X post.
           </p>
         </div>
 
         <div className="border border-slate-200 bg-white p-5">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
             <KeyRound className="h-4 w-4 text-slate-500" />
-            Synced Trigger Threshold
+            Synced Trigger Rule
           </div>
-          <div className="mt-2 font-mono text-xl font-semibold text-slate-900 tabular-nums">
-            &gt;+{delayThresholdPct}% delay
+          <div className="mt-2 font-mono text-base font-semibold text-slate-900 tabular-nums">
+            {activeRuleText}
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Synced directly to GitHub Actions Variable <span className="font-mono">DELAY_THRESHOLD_PCT</span> so every scheduled run uses your exact margin.
+            Synced directly to GitHub Actions Variables so every scheduled 15-minute run uses your
+            exact percentage and/or minutes rule.
           </p>
         </div>
       </div>
@@ -260,10 +533,10 @@ export function RepoPanel({
       <div className="border border-slate-200 bg-white">
         <div className="border-b border-slate-200 px-5 py-3.5">
           <h3 className="text-sm font-semibold text-slate-900">
-            GitHub Actions Secrets &amp; Synced Variables
+            GitHub Actions Secrets &amp; Live Synced Variables
           </h3>
           <p className="mt-0.5 text-xs text-slate-600">
-            Configured under GitHub Repository → Settings → Secrets and variables → Actions.
+            Stored on GitHub under Repository → Settings → Secrets and variables → Actions.
           </p>
         </div>
 
@@ -272,7 +545,7 @@ export function RepoPanel({
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
               <tr>
                 <th className="px-5 py-2.5 font-semibold">Name</th>
-                <th className="px-4 py-2.5 font-semibold">Status</th>
+                <th className="px-4 py-2.5 font-semibold">Live GitHub Status</th>
                 <th className="px-4 py-2.5 font-semibold">Purpose</th>
                 <th className="px-5 py-2.5 font-semibold text-right">Action</th>
               </tr>
@@ -283,7 +556,9 @@ export function RepoPanel({
                   <td className="px-5 py-3 font-mono font-semibold text-slate-900 whitespace-nowrap">
                     {item.name}
                   </td>
-                  <td className="px-4 py-3 text-slate-700 whitespace-nowrap">{item.required}</td>
+                  <td className="px-4 py-3 font-mono text-slate-700 whitespace-nowrap">
+                    {item.required}
+                  </td>
                   <td className="px-4 py-3 text-slate-600">{item.purpose}</td>
                   <td className="px-5 py-3 text-right whitespace-nowrap">
                     <button
@@ -319,7 +594,8 @@ export function RepoPanel({
       <div className="border border-slate-200 bg-white">
         <div className="border-b border-slate-200 px-5 py-3.5">
           <h3 className="text-sm font-semibold text-slate-900">
-            Automated Corridor Coverage ({FOCUS_CORRIDORS.length} Focus Roads × 2 Directions = {FOCUS_CORRIDORS.length * 2} Legs)
+            Automated Corridor Coverage ({FOCUS_CORRIDORS.length} Focus Roads × 2 Directions ={' '}
+            {FOCUS_CORRIDORS.length * 2} Legs)
           </h3>
         </div>
         <div className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-2 md:divide-y-0">

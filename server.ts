@@ -5,8 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   FOCUS_CORRIDORS,
+  isDelayThresholdExceeded,
   type CorridorDefinition,
   type CorridorTelemetry,
+  type DelayEvalMode,
+  type DelayThresholdConfig,
   type GroundingSource,
   type IncidentCategory,
   type IntelAlert,
@@ -30,10 +33,21 @@ const DEFAULT_GITHUB_REPO = (
   process.env.GITHUB_REPO || 'rehanbabar17-art/rwp-isb-traffic-monitor'
 ).trim();
 
+function parseEvalMode(raw?: string): DelayEvalMode {
+  const m = String(raw || 'percent').trim().toLowerCase();
+  if (m === 'minutes' || m === 'both' || m === 'either' || m === 'percent') return m;
+  return 'percent';
+}
+
 let activeDelayThresholdPct = Math.min(
   200,
   Math.max(1, Math.round(Number(process.env.DELAY_THRESHOLD_PCT || 10) || 10))
 );
+let activeDelayThresholdMin = Math.min(
+  120,
+  Math.max(1, Math.round(Number(process.env.DELAY_THRESHOLD_MIN || 3) || 3))
+);
+let activeDelayEvalMode: DelayEvalMode = parseEvalMode(process.env.DELAY_EVAL_MODE);
 let lastGithubSyncAt: string | null = null;
 
 const telemetryCache: Record<string, { data: CorridorTelemetry; expiresAt: number }> = {};
@@ -79,15 +93,26 @@ function classifyDelay(liveSec: number | null, staticSec: number | null): {
   const delaySeconds = Math.max(0, liveSec - staticSec);
   const delayPercent = Math.round((delaySeconds / staticSec) * 100);
 
-  const heavyCutoff = Math.max(activeDelayThresholdPct + 10, 20);
-  const blockedCutoff = Math.max(activeDelayThresholdPct + 30, 40);
+  const cfg: DelayThresholdConfig = {
+    delayThresholdPct: activeDelayThresholdPct,
+    delayThresholdMin: activeDelayThresholdMin,
+    delayEvalMode: activeDelayEvalMode,
+  };
+  const thresholdExceeded = isDelayThresholdExceeded(delayPercent, delaySeconds, cfg);
+
+  const heavyPctCutoff = Math.max(activeDelayThresholdPct + 10, 20);
+  const blockedPctCutoff = Math.max(activeDelayThresholdPct + 30, 40);
+  const heavySecCutoff = Math.max((activeDelayThresholdMin + 3) * 60, 300);
+  const blockedSecCutoff = Math.max((activeDelayThresholdMin + 10) * 60, 900);
 
   let status: TrafficSeverity = 'clear';
-  if (delayPercent >= blockedCutoff || delaySeconds >= 900) {
+  if (!thresholdExceeded) {
+    status = 'clear';
+  } else if (delayPercent >= blockedPctCutoff || delaySeconds >= blockedSecCutoff) {
     status = 'blocked';
-  } else if (delayPercent >= heavyCutoff || delaySeconds >= 300) {
+  } else if (delayPercent >= heavyPctCutoff || delaySeconds >= heavySecCutoff) {
     status = 'heavy';
-  } else if (delayPercent > activeDelayThresholdPct) {
+  } else {
     status = 'moderate';
   }
   return { delaySeconds, delayPercent, status };
@@ -577,51 +602,129 @@ async function runOpenIntelligenceScan(forceRefresh = false): Promise<IntelScanR
   return result;
 }
 
-function updateLocalThresholdFiles(nextThreshold: number) {
-  process.env.DELAY_THRESHOLD_PCT = String(nextThreshold);
+function upsertEnvKey(content: string, key: string, val: string): string {
+  const re = new RegExp(`^${key}=.*$`, 'm');
+  if (re.test(content)) {
+    return content.replace(re, `${key}="${val}"`);
+  }
+  return `${content.trim()}\n${key}="${val}"\n`;
+}
+
+function updateLocalThresholdFiles(cfg: DelayThresholdConfig) {
+  process.env.DELAY_THRESHOLD_PCT = String(cfg.delayThresholdPct);
+  process.env.DELAY_THRESHOLD_MIN = String(cfg.delayThresholdMin);
+  process.env.DELAY_EVAL_MODE = cfg.delayEvalMode;
 
   // Update local .env if present (gitignored)
   const envPath = path.join(__dirname, '.env');
   try {
     if (fs.existsSync(envPath)) {
-      const content = fs.readFileSync(envPath, 'utf8');
-      const updated = /^DELAY_THRESHOLD_PCT=/m.test(content)
-        ? content.replace(/^DELAY_THRESHOLD_PCT=.*$/m, `DELAY_THRESHOLD_PCT="${nextThreshold}"`)
-        : `${content.trim()}\nDELAY_THRESHOLD_PCT="${nextThreshold}"\n`;
-      fs.writeFileSync(envPath, updated, 'utf8');
+      let content = fs.readFileSync(envPath, 'utf8');
+      content = upsertEnvKey(content, 'DELAY_THRESHOLD_PCT', String(cfg.delayThresholdPct));
+      content = upsertEnvKey(content, 'DELAY_THRESHOLD_MIN', String(cfg.delayThresholdMin));
+      content = upsertEnvKey(content, 'DELAY_EVAL_MODE', cfg.delayEvalMode);
+      fs.writeFileSync(envPath, content, 'utf8');
     }
   } catch {
     // Non-fatal
   }
 
-  // Update local scripts/monitor.mjs default
+  // Update local scripts/monitor.mjs defaults
   const monitorPath = path.join(__dirname, 'scripts', 'monitor.mjs');
   try {
     if (fs.existsSync(monitorPath)) {
-      const content = fs.readFileSync(monitorPath, 'utf8');
-      const updated = content.replace(
-        /const DELAY_THRESHOLD_PCT = Number\(process\.env\.DELAY_THRESHOLD_PCT \|\| \d+\);/,
-        `const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || ${nextThreshold});`
-      );
-      fs.writeFileSync(monitorPath, updated, 'utf8');
+      let content = fs.readFileSync(monitorPath, 'utf8');
+      content = content
+        .replace(
+          /const DELAY_THRESHOLD_PCT = Number\(process\.env\.DELAY_THRESHOLD_PCT \|\| \d+\);/,
+          `const DELAY_THRESHOLD_PCT = Number(process.env.DELAY_THRESHOLD_PCT || ${cfg.delayThresholdPct});`
+        )
+        .replace(
+          /const DELAY_THRESHOLD_MIN = Number\(process\.env\.DELAY_THRESHOLD_MIN \|\| \d+\);/,
+          `const DELAY_THRESHOLD_MIN = Number(process.env.DELAY_THRESHOLD_MIN || ${cfg.delayThresholdMin});`
+        )
+        .replace(
+          /const DELAY_EVAL_MODE = normalizeEvalMode\(process\.env\.DELAY_EVAL_MODE \|\| '[a-z]+'\);/,
+          `const DELAY_EVAL_MODE = normalizeEvalMode(process.env.DELAY_EVAL_MODE || '${cfg.delayEvalMode}');`
+        );
+      fs.writeFileSync(monitorPath, content, 'utf8');
     }
   } catch {
     // Non-fatal
   }
 
-  // Update local .github/workflows/traffic-monitor.yml default
+  // Update local .github/workflows/traffic-monitor.yml defaults
   const wfPath = path.join(__dirname, '.github', 'workflows', 'traffic-monitor.yml');
   try {
     if (fs.existsSync(wfPath)) {
-      const content = fs.readFileSync(wfPath, 'utf8');
-      const updated = content.replace(
-        /DELAY_THRESHOLD_PCT: \$\{\{ vars\.DELAY_THRESHOLD_PCT \|\| '\d+' \}\}/,
-        `DELAY_THRESHOLD_PCT: \${{ vars.DELAY_THRESHOLD_PCT || '${nextThreshold}' }}`
-      );
-      fs.writeFileSync(wfPath, updated, 'utf8');
+      let content = fs.readFileSync(wfPath, 'utf8');
+      content = content
+        .replace(
+          /DELAY_THRESHOLD_PCT: \$\{\{ vars\.DELAY_THRESHOLD_PCT \|\| '\d+' \}\}/,
+          `DELAY_THRESHOLD_PCT: \${{ vars.DELAY_THRESHOLD_PCT || '${cfg.delayThresholdPct}' }}`
+        )
+        .replace(
+          /DELAY_THRESHOLD_MIN: \$\{\{ vars\.DELAY_THRESHOLD_MIN \|\| '\d+' \}\}/,
+          `DELAY_THRESHOLD_MIN: \${{ vars.DELAY_THRESHOLD_MIN || '${cfg.delayThresholdMin}' }}`
+        )
+        .replace(
+          /DELAY_EVAL_MODE: \$\{\{ vars\.DELAY_EVAL_MODE \|\| '[a-z]+' \}\}/,
+          `DELAY_EVAL_MODE: \${{ vars.DELAY_EVAL_MODE || '${cfg.delayEvalMode}' }}`
+        );
+      fs.writeFileSync(wfPath, content, 'utf8');
     }
   } catch {
     // Non-fatal
+  }
+}
+
+async function upsertGithubActionsVariable(
+  repoSlug: string,
+  token: string,
+  name: string,
+  value: string
+): Promise<void> {
+  const patchRes = await fetch(
+    `https://api.github.com/repos/${repoSlug}/actions/variables/${encodeURIComponent(name)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'rwp-isb-traffic-monitor',
+      },
+      body: JSON.stringify({ name, value }),
+      signal: AbortSignal.timeout(10000),
+    }
+  );
+
+  if (patchRes.status === 404) {
+    const postRes = await fetch(
+      `https://api.github.com/repos/${repoSlug}/actions/variables`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'rwp-isb-traffic-monitor',
+        },
+        body: JSON.stringify({ name, value }),
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+    if (!postRes.ok) {
+      const errBody = await postRes.text();
+      throw new Error(
+        `GitHub Actions Variable ${name} creation failed (HTTP ${postRes.status}): ${errBody.slice(0, 160)}`
+      );
+    }
+  } else if (!patchRes.ok) {
+    const errBody = await patchRes.text();
+    throw new Error(
+      `GitHub Actions Variable ${name} update failed (HTTP ${patchRes.status}): ${errBody.slice(0, 160)}`
+    );
   }
 }
 
@@ -643,12 +746,13 @@ app.use(express.json({ limit: '256kb' }));
 app.get('/api/config', async (_req, res) => {
   const token = getGithubToken();
   const repoSlug = getGithubRepoSlug();
+  const githubLiveVars: Record<string, { value: string; updatedAt: string }> = {};
 
-  // Pull live DELAY_THRESHOLD_PCT variable from GitHub Actions if configured
+  // Pull live DELAY_THRESHOLD_PCT, DELAY_THRESHOLD_MIN, DELAY_EVAL_MODE variables from GitHub Actions
   if (token) {
     try {
       const ghRes = await fetch(
-        `https://api.github.com/repos/${repoSlug}/actions/variables/DELAY_THRESHOLD_PCT`,
+        `https://api.github.com/repos/${repoSlug}/actions/variables?per_page=30`,
         {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -659,17 +763,39 @@ app.get('/api/config', async (_req, res) => {
         }
       );
       if (ghRes.ok) {
-        const ghVar = (await ghRes.json()) as { value?: string; updated_at?: string };
-        const parsedVal = Number(ghVar.value);
-        if (Number.isFinite(parsedVal) && parsedVal >= 1 && parsedVal <= 200) {
-          activeDelayThresholdPct = Math.round(parsedVal);
+        const payload = (await ghRes.json()) as {
+          variables?: Array<{ name?: string; value?: string; updated_at?: string }>;
+        };
+        let newestSyncTime = lastGithubSyncAt;
+        for (const v of payload.variables || []) {
+          if (!v.name || typeof v.value !== 'string') continue;
+          githubLiveVars[v.name] = {
+            value: v.value,
+            updatedAt: v.updated_at || '',
+          };
+          if (v.name === 'DELAY_THRESHOLD_PCT') {
+            const parsedPct = Number(v.value);
+            if (Number.isFinite(parsedPct) && parsedPct >= 1 && parsedPct <= 200) {
+              activeDelayThresholdPct = Math.round(parsedPct);
+            }
+          } else if (v.name === 'DELAY_THRESHOLD_MIN') {
+            const parsedMin = Number(v.value);
+            if (Number.isFinite(parsedMin) && parsedMin >= 1 && parsedMin <= 120) {
+              activeDelayThresholdMin = Math.round(parsedMin);
+            }
+          } else if (v.name === 'DELAY_EVAL_MODE') {
+            activeDelayEvalMode = parseEvalMode(v.value);
+          }
+          if (v.updated_at && (!newestSyncTime || v.updated_at > newestSyncTime)) {
+            newestSyncTime = v.updated_at;
+          }
         }
-        if (ghVar.updated_at) {
-          lastGithubSyncAt = ghVar.updated_at;
+        if (newestSyncTime) {
+          lastGithubSyncAt = newestSyncTime;
         }
       }
     } catch {
-      // Fall back to current activeDelayThresholdPct if GitHub API is unreachable
+      // Fall back to current active values if GitHub API is unreachable
     }
   }
 
@@ -677,6 +803,9 @@ app.get('/api/config', async (_req, res) => {
     defaultNtfyServer: DEFAULT_NTFY_SERVER,
     defaultNtfyTopic: DEFAULT_NTFY_TOPIC,
     delayThresholdPct: activeDelayThresholdPct,
+    delayThresholdMin: activeDelayThresholdMin,
+    delayEvalMode: activeDelayEvalMode,
+    githubLiveVars,
     githubRepoUrl: GITHUB_REPO_URL,
     githubRepoSlug: repoSlug,
     githubSyncConfigured: Boolean(token),
@@ -692,19 +821,46 @@ app.get('/api/config', async (_req, res) => {
 
 app.post('/api/github/sync-threshold', async (req, res) => {
   try {
-    const rawVal = Number(req.body?.delayThresholdPct);
+    const rawPct =
+      req.body?.delayThresholdPct !== undefined
+        ? Number(req.body.delayThresholdPct)
+        : activeDelayThresholdPct;
+    const rawMin =
+      req.body?.delayThresholdMin !== undefined
+        ? Number(req.body.delayThresholdMin)
+        : activeDelayThresholdMin;
+    const rawMode =
+      req.body?.delayEvalMode !== undefined
+        ? parseEvalMode(req.body.delayEvalMode)
+        : activeDelayEvalMode;
     const triggerRun = Boolean(req.body?.triggerRun);
 
-    if (!Number.isFinite(rawVal) || rawVal < 1 || rawVal > 200) {
+    if (!Number.isFinite(rawPct) || rawPct < 1 || rawPct > 200) {
       res.status(400).json({
-        error: 'Delay threshold must be a valid percentage between 1% and 200%.',
+        error: 'Percentage delay threshold must be between 1% and 200%.',
+      });
+      return;
+    }
+    if (!Number.isFinite(rawMin) || rawMin < 1 || rawMin > 120) {
+      res.status(400).json({
+        error: 'Minutes delay threshold must be between 1 and 120 minutes.',
       });
       return;
     }
 
-    const nextThreshold = Math.round(rawVal);
-    activeDelayThresholdPct = nextThreshold;
-    updateLocalThresholdFiles(nextThreshold);
+    const nextPct = Math.round(rawPct);
+    const nextMin = Math.round(rawMin);
+    const nextMode = rawMode;
+
+    activeDelayThresholdPct = nextPct;
+    activeDelayThresholdMin = nextMin;
+    activeDelayEvalMode = nextMode;
+
+    updateLocalThresholdFiles({
+      delayThresholdPct: nextPct,
+      delayThresholdMin: nextMin,
+      delayEvalMode: nextMode,
+    });
     reclassifyCachedTelemetry();
 
     const token = getGithubToken();
@@ -712,60 +868,24 @@ app.post('/api/github/sync-threshold', async (req, res) => {
 
     if (!token) {
       res.status(400).json({
-        error: 'GITHUB_TOKEN is not configured on the server. Local threshold updated to +' + nextThreshold + '%, but could not sync to GitHub Actions.',
-        delayThresholdPct: nextThreshold,
+        error:
+          'GITHUB_TOKEN is not configured on the server. Local thresholds updated, but could not sync to GitHub Actions.',
+        delayThresholdPct: nextPct,
+        delayThresholdMin: nextMin,
+        delayEvalMode: nextMode,
         githubSynced: false,
       });
       return;
     }
 
-    // 1. Update DELAY_THRESHOLD_PCT in GitHub Actions Repository Variables
-    const patchRes = await fetch(
-      `https://api.github.com/repos/${repoSlug}/actions/variables/DELAY_THRESHOLD_PCT`,
-      {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json',
-          'User-Agent': 'rwp-isb-traffic-monitor',
-        },
-        body: JSON.stringify({
-          name: 'DELAY_THRESHOLD_PCT',
-          value: String(nextThreshold),
-        }),
-        signal: AbortSignal.timeout(10000),
-      }
-    );
+    // 1. Live-sync all 3 variables to GitHub Actions Repository Variables
+    await Promise.all([
+      upsertGithubActionsVariable(repoSlug, token, 'DELAY_THRESHOLD_PCT', String(nextPct)),
+      upsertGithubActionsVariable(repoSlug, token, 'DELAY_THRESHOLD_MIN', String(nextMin)),
+      upsertGithubActionsVariable(repoSlug, token, 'DELAY_EVAL_MODE', nextMode),
+    ]);
 
-    if (patchRes.status === 404) {
-      const postRes = await fetch(
-        `https://api.github.com/repos/${repoSlug}/actions/variables`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/vnd.github+json',
-            'Content-Type': 'application/json',
-            'User-Agent': 'rwp-isb-traffic-monitor',
-          },
-          body: JSON.stringify({
-            name: 'DELAY_THRESHOLD_PCT',
-            value: String(nextThreshold),
-          }),
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-      if (!postRes.ok) {
-        const errBody = await postRes.text();
-        throw new Error(`GitHub Actions Variable creation failed (HTTP ${postRes.status}): ${errBody.slice(0, 160)}`);
-      }
-    } else if (!patchRes.ok) {
-      const errBody = await patchRes.text();
-      throw new Error(`GitHub Actions Variable update failed (HTTP ${patchRes.status}): ${errBody.slice(0, 160)}`);
-    }
-
-    // 2. Optionally trigger an immediate GitHub Actions workflow run with the new threshold
+    // 2. Optionally trigger an immediate GitHub Actions workflow run with the newly synced variables
     let workflowDispatched = false;
     if (triggerRun) {
       const dispRes = await fetch(
@@ -795,11 +915,18 @@ app.post('/api/github/sync-threshold', async (req, res) => {
 
     res.json({
       ok: true,
-      delayThresholdPct: nextThreshold,
+      delayThresholdPct: nextPct,
+      delayThresholdMin: nextMin,
+      delayEvalMode: nextMode,
       githubSynced: true,
       githubRepoSlug: repoSlug,
       workflowDispatched,
       syncedAt: lastGithubSyncAt,
+      githubLiveVars: {
+        DELAY_THRESHOLD_PCT: { value: String(nextPct), updatedAt: lastGithubSyncAt },
+        DELAY_THRESHOLD_MIN: { value: String(nextMin), updatedAt: lastGithubSyncAt },
+        DELAY_EVAL_MODE: { value: nextMode, updatedAt: lastGithubSyncAt },
+      },
       telemetry: Object.fromEntries(
         Object.entries(telemetryCache).map(([id, item]) => [id, item.data])
       ),

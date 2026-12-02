@@ -61,6 +61,8 @@ jobs:
           X_TARGET_USER: ${{ vars.X_TARGET_USER || 'shaheryarhassan' }}
           XTF_NITTER: ${{ vars.XTF_NITTER }}
           DELAY_THRESHOLD_PCT: ${{ vars.DELAY_THRESHOLD_PCT || '10' }}
+          DELAY_THRESHOLD_MIN: ${{ vars.DELAY_THRESHOLD_MIN || '3' }}
+          DELAY_EVAL_MODE: ${{ vars.DELAY_EVAL_MODE || 'percent' }}
           SEND_TEST: ${{ inputs.send_test || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
           FORCE_GOOGLE_PROBE: ${{ inputs.force_google_probe || 'false' }}

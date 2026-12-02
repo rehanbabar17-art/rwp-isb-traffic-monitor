@@ -14,11 +14,16 @@ import {
 import { CorridorMap } from './components/CorridorMap';
 import { IntelPanel } from './components/IntelPanel';
 import { NtfyPanel, type NtfyDraft } from './components/NtfyPanel';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { RepoPanel } from './components/RepoPanel';
 import {
   FOCUS_CORRIDORS,
+  formatThresholdRuleLabel,
   type CorridorDefinition,
   type CorridorTelemetry,
+  type DelayEvalMode,
+  type DelayThresholdConfig,
   type IntelAlert,
   type IntelScanResult,
   type NtfyDispatchRecord,
@@ -47,6 +52,16 @@ function formatDurationMinutes(seconds: number | null): string {
   return `${Math.max(1, Math.round(seconds / 60))} min`;
 }
 
+function formatDelayImpact(t?: CorridorTelemetry): string {
+  if (!t || t.delayPercent === null) return '—';
+  const delayMin =
+    t.delaySeconds !== null ? Math.round((t.delaySeconds / 60) * 10) / 10 : null;
+  if (delayMin !== null && delayMin > 0) {
+    return `+${t.delayPercent}% (+${delayMin}m)`;
+  }
+  return `+${t.delayPercent}%`;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('map');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -66,8 +81,18 @@ export default function App() {
 
   const [ntfyServer, setNtfyServer] = useState('https://ntfy.sh');
   const [ntfyTopic, setNtfyTopic] = useState('');
-  const [delayThresholdPct, setDelayThresholdPct] = useState(10);
-  const [quickThresholdInput, setQuickThresholdInput] = useState(10);
+
+  const [thresholdConfig, setThresholdConfig] = useState<DelayThresholdConfig>({
+    delayThresholdPct: 10,
+    delayThresholdMin: 3,
+    delayEvalMode: 'percent',
+  });
+  const [quickPctInput, setQuickPctInput] = useState(10);
+  const [quickMinInput, setQuickMinInput] = useState(3);
+  const [quickModeInput, setQuickModeInput] = useState<DelayEvalMode>('percent');
+  const [githubLiveVars, setGithubLiveVars] = useState<
+    Record<string, { value: string; updatedAt: string }>
+  >({});
   const [lastGithubSyncAt, setLastGithubSyncAt] = useState<string | null>(null);
   const [syncingThreshold, setSyncingThreshold] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -113,10 +138,29 @@ export default function App() {
           const cfg = await cfgRes.json();
           if (cfg.defaultNtfyServer) setNtfyServer(cfg.defaultNtfyServer);
           if (cfg.defaultNtfyTopic) setNtfyTopic(cfg.defaultNtfyTopic);
-          if (typeof cfg.delayThresholdPct === 'number') {
-            setDelayThresholdPct(cfg.delayThresholdPct);
-            setQuickThresholdInput(cfg.delayThresholdPct);
-          }
+
+          const nextPct =
+            typeof cfg.delayThresholdPct === 'number' ? cfg.delayThresholdPct : 10;
+          const nextMin =
+            typeof cfg.delayThresholdMin === 'number' ? cfg.delayThresholdMin : 3;
+          const nextMode: DelayEvalMode =
+            cfg.delayEvalMode === 'minutes' ||
+            cfg.delayEvalMode === 'both' ||
+            cfg.delayEvalMode === 'either' ||
+            cfg.delayEvalMode === 'percent'
+              ? cfg.delayEvalMode
+              : 'percent';
+
+          setThresholdConfig({
+            delayThresholdPct: nextPct,
+            delayThresholdMin: nextMin,
+            delayEvalMode: nextMode,
+          });
+          setQuickPctInput(nextPct);
+          setQuickMinInput(nextMin);
+          setQuickModeInput(nextMode);
+
+          if (cfg.githubLiveVars) setGithubLiveVars(cfg.githubLiveVars);
           if (cfg.lastGithubSyncAt) setLastGithubSyncAt(cfg.lastGithubSyncAt);
           if (cfg.githubRepoUrl) setGithubRepoUrl(cfg.githubRepoUrl);
         }
@@ -290,52 +334,79 @@ export default function App() {
     }
   }, [ntfyServer, ntfyTopic, draft]);
 
-  const handleSyncThreshold = useCallback(async (nextThreshold: number, triggerRun = false) => {
-    setSyncingThreshold(true);
-    setSyncStatus(null);
-    try {
-      const res = await fetch('/api/github/sync-threshold', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          delayThresholdPct: nextThreshold,
-          triggerRun,
-        }),
-      });
-      const data = await res.json();
-      if (typeof data?.delayThresholdPct === 'number') {
-        setDelayThresholdPct(data.delayThresholdPct);
-        setQuickThresholdInput(data.delayThresholdPct);
+  const handleSyncThreshold = useCallback(
+    async (nextConfig: DelayThresholdConfig, triggerRun = false) => {
+      setSyncingThreshold(true);
+      setSyncStatus(null);
+      try {
+        const res = await fetch('/api/github/sync-threshold', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            delayThresholdPct: nextConfig.delayThresholdPct,
+            delayThresholdMin: nextConfig.delayThresholdMin,
+            delayEvalMode: nextConfig.delayEvalMode,
+            triggerRun,
+          }),
+        });
+        const data = await res.json();
+        const syncedCfg: DelayThresholdConfig = {
+          delayThresholdPct:
+            typeof data?.delayThresholdPct === 'number'
+              ? data.delayThresholdPct
+              : nextConfig.delayThresholdPct,
+          delayThresholdMin:
+            typeof data?.delayThresholdMin === 'number'
+              ? data.delayThresholdMin
+              : nextConfig.delayThresholdMin,
+          delayEvalMode:
+            data?.delayEvalMode === 'minutes' ||
+            data?.delayEvalMode === 'both' ||
+            data?.delayEvalMode === 'either' ||
+            data?.delayEvalMode === 'percent'
+              ? data.delayEvalMode
+              : nextConfig.delayEvalMode,
+        };
+        setThresholdConfig(syncedCfg);
+        setQuickPctInput(syncedCfg.delayThresholdPct);
+        setQuickMinInput(syncedCfg.delayThresholdMin);
+        setQuickModeInput(syncedCfg.delayEvalMode);
+
+        if (data?.githubLiveVars) {
+          setGithubLiveVars((prev) => ({ ...prev, ...data.githubLiveVars }));
+        }
+        if (data?.telemetry) {
+          setTelemetryById((prev) => ({ ...prev, ...data.telemetry }));
+        }
+        if (data?.syncedAt) {
+          setLastGithubSyncAt(data.syncedAt);
+        }
+        if (!res.ok) {
+          throw new Error(data?.error || 'Failed to sync threshold rule with GitHub.');
+        }
+        const ruleSummary = formatThresholdRuleLabel(syncedCfg);
+        setSyncStatus({
+          type: 'success',
+          text: `Live-synced [${ruleSummary}] to GitHub Actions Variables (${data.githubRepoSlug})${
+            data.workflowDispatched ? ' and triggered a live GitHub Actions monitor run!' : '.'
+          }`,
+        });
+      } catch (err) {
+        setSyncStatus({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Unable to sync threshold with GitHub.',
+        });
+      } finally {
+        setSyncingThreshold(false);
       }
-      if (data?.telemetry) {
-        setTelemetryById((prev) => ({ ...prev, ...data.telemetry }));
-      }
-      if (data?.syncedAt) {
-        setLastGithubSyncAt(data.syncedAt);
-      }
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to sync threshold with GitHub.');
-      }
-      setSyncStatus({
-        type: 'success',
-        text: `Synced DELAY_THRESHOLD_PCT = ${data.delayThresholdPct}% to GitHub Actions (${data.githubRepoSlug})${
-          data.workflowDispatched ? ' and triggered a live GitHub Actions monitor run!' : '.'
-        }`,
-      });
-    } catch (err) {
-      setSyncStatus({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Unable to sync threshold with GitHub.',
-      });
-    } finally {
-      setSyncingThreshold(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   const metrics = useMemo(() => {
     const probed = Object.values(telemetryById).filter((t) => t.liveDurationSeconds !== null);
     const disruptedRoutes = probed.filter(
-      (t) => t.status === 'heavy' || t.status === 'blocked'
+      (t) => t.status === 'heavy' || t.status === 'blocked' || t.status === 'moderate'
     ).length;
     const intelDisruptions = (intel?.alerts ?? []).filter(
       (a) => a.category !== 'clear'
@@ -361,9 +432,12 @@ export default function App() {
   );
 
   const currentTabMeta = TAB_META.find((t) => t.id === activeTab) ?? TAB_META[0];
+  const activeRuleSummary = formatThresholdRuleLabel(thresholdConfig);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
+      <OfflineIndicator />
+
       {mapsQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -461,7 +535,10 @@ export default function App() {
 
           <div className="border-t border-slate-200 p-4 text-xs text-slate-600">
             <div className="font-medium text-slate-800">Active ntfy Topic</div>
-            <div className="mt-1 truncate font-mono text-[11px] text-slate-500" title={ntfyTopic || 'Configured via GitHub Secret'}>
+            <div
+              className="mt-1 truncate font-mono text-[11px] text-slate-500"
+              title={ntfyTopic || 'Configured via GitHub Secret'}
+            >
               {ntfyTopic || 'Enter or generate in ntfy tab'}
             </div>
           </div>
@@ -508,13 +585,16 @@ export default function App() {
                   </button>
                 ))}
               </nav>
+              <div className="border-t border-slate-200 p-3">
+                <PWAInstallButton />
+              </div>
             </div>
           </div>
         )}
 
         {/* Main Workspace */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 lg:px-6">
+          <header className="flex h-14 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 lg:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
@@ -526,53 +606,99 @@ export default function App() {
               </button>
               <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500">
                 <span className="hidden sm:inline whitespace-nowrap">Rawalpindi – Islamabad</span>
-                <span className="hidden sm:inline" aria-hidden="true">/</span>
+                <span className="hidden sm:inline" aria-hidden="true">
+                  /
+                </span>
                 <h1 className="truncate text-sm font-semibold text-slate-950">
                   {currentTabMeta.breadcrumb}
                 </h1>
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              {/* Quick Inline Delay Threshold & GitHub Sync Control */}
-              <div className="hidden md:flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1">
-                <label
-                  htmlFor="header-threshold-input"
-                  className="text-[11px] font-medium text-slate-600 whitespace-nowrap"
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Quick Inline Delay Threshold Mode, % & Minutes GitHub Sync Control */}
+              <div className="hidden xl:flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1">
+                <select
+                  aria-label="Delay threshold evaluation mode"
+                  value={quickModeInput}
+                  onChange={(e) => setQuickModeInput(e.target.value as DelayEvalMode)}
+                  className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
                 >
-                  Alert Delay &gt;
-                </label>
-                <input
-                  id="header-threshold-input"
-                  type="number"
-                  min={1}
-                  max={200}
-                  value={quickThresholdInput}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v)) {
-                      setQuickThresholdInput(Math.min(200, Math.max(1, Math.round(v))));
-                    }
-                  }}
-                  className="w-12 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none tabular-nums"
-                />
-                <span className="font-mono text-xs font-semibold text-slate-700">%</span>
+                  <option value="percent">Only % Delay</option>
+                  <option value="minutes">Only Min Delay</option>
+                  <option value="both">Both (% AND Min)</option>
+                  <option value="either">Either (% OR Min)</option>
+                </select>
+
+                {quickModeInput !== 'minutes' && (
+                  <div className="flex items-center gap-0.5">
+                    <span className="text-[11px] text-slate-500">&gt;</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={quickPctInput}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) {
+                          setQuickPctInput(Math.min(200, Math.max(1, Math.round(v))));
+                        }
+                      }}
+                      aria-label="Quick percentage delay threshold"
+                      className="w-11 rounded border border-slate-300 bg-white px-1 py-0.5 text-right font-mono text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none tabular-nums"
+                    />
+                    <span className="font-mono text-xs font-semibold text-slate-700">%</span>
+                  </div>
+                )}
+
+                {quickModeInput !== 'percent' && (
+                  <div className="flex items-center gap-0.5">
+                    <span className="text-[11px] text-slate-500">&ge;</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      value={quickMinInput}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) {
+                          setQuickMinInput(Math.min(120, Math.max(1, Math.round(v))));
+                        }
+                      }}
+                      aria-label="Quick minutes delay threshold"
+                      className="w-11 rounded border border-slate-300 bg-white px-1 py-0.5 text-right font-mono text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none tabular-nums"
+                    />
+                    <span className="font-mono text-[11px] font-semibold text-slate-700">m</span>
+                  </div>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => handleSyncThreshold(quickThresholdInput, false)}
+                  onClick={() =>
+                    handleSyncThreshold(
+                      {
+                        delayThresholdPct: quickPctInput,
+                        delayThresholdMin: quickMinInput,
+                        delayEvalMode: quickModeInput,
+                      },
+                      false
+                    )
+                  }
                   disabled={syncingThreshold}
                   className="ml-1 inline-flex items-center gap-1 rounded bg-slate-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
-                  title="Sync DELAY_THRESHOLD_PCT directly to GitHub Actions"
+                  title="Sync % Delay, Minutes Delay, and Evaluation Mode live to GitHub Actions"
                 >
                   <GitBranch className={`h-3 w-3 ${syncingThreshold ? 'animate-spin' : ''}`} />
                   {syncingThreshold ? 'Syncing...' : 'Sync GitHub'}
                 </button>
               </div>
 
+              <PWAInstallButton />
+
               <button
                 type="button"
                 onClick={() => setActiveTab('ntfy')}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <Bell className="h-3.5 w-3.5" />
                 Dispatch ntfy
@@ -582,12 +708,12 @@ export default function App() {
                 type="button"
                 onClick={handleRunFullScan}
                 disabled={probingAll || scanningIntel}
-                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${probingAll || scanningIntel ? 'animate-spin' : ''}`}
                 />
-                {probingAll || scanningIntel ? 'Scanning Twin Cities...' : 'Run Live Scan'}
+                {probingAll || scanningIntel ? 'Scanning...' : 'Run Live Scan'}
               </button>
             </div>
           </header>
@@ -633,8 +759,8 @@ export default function App() {
                 >
                   {metrics.activeDisruptions}
                 </div>
-                <div className="mt-1 text-xs text-slate-500">
-                  Routes &gt;+{delayThresholdPct}% delay &amp; @shaheryarhassan alerts
+                <div className="mt-1 truncate text-xs text-slate-500" title={activeRuleSummary}>
+                  Rule: {activeRuleSummary}
                 </div>
               </div>
 
@@ -650,22 +776,22 @@ export default function App() {
 
               <div className="p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-500">GitHub Alert Threshold</span>
+                  <span className="text-xs text-slate-500">GitHub Alert Rule</span>
                   <button
                     type="button"
                     onClick={() => setActiveTab('github')}
                     className="text-[11px] font-medium text-slate-700 underline hover:text-slate-950"
                   >
-                    Configure
+                    Configure % / Min
                   </button>
                 </div>
-                <div className="mt-1.5 font-mono text-2xl font-semibold text-slate-950 tabular-nums">
-                  &gt;+{delayThresholdPct}%
+                <div className="mt-1.5 font-mono text-base font-semibold text-slate-950 tabular-nums truncate">
+                  {activeRuleSummary}
                 </div>
                 <div className="mt-1 truncate font-mono text-[11px] text-slate-500">
                   {lastGithubSyncAt
-                    ? `Synced ${new Date(lastGithubSyncAt).toLocaleTimeString()}`
-                    : 'Synced with GitHub Actions'}
+                    ? `Live on GitHub · ${new Date(lastGithubSyncAt).toLocaleTimeString()}`
+                    : 'Live-synced with GitHub Actions'}
                 </div>
               </div>
             </section>
@@ -741,14 +867,14 @@ export default function App() {
                               </div>
                             </div>
                             <div>
-                              <div className="text-slate-500">Delay Impact</div>
+                              <div className="text-slate-500">Delay (% / Min)</div>
                               <div
                                 className={`mt-0.5 font-mono text-sm font-semibold tabular-nums ${
                                   t ? SEVERITY_TEXT[t.status].className : 'text-slate-500'
                                 }`}
                               >
                                 {t && t.delayPercent !== null
-                                  ? `+${t.delayPercent}%`
+                                  ? formatDelayImpact(t)
                                   : t
                                     ? SEVERITY_TEXT[t.status].label
                                     : 'Not probed'}
@@ -810,7 +936,7 @@ export default function App() {
                           <tr>
                             <th className="px-4 py-2.5 font-semibold">Corridor</th>
                             <th className="px-3 py-2.5 font-semibold text-right">Live</th>
-                            <th className="px-3 py-2.5 font-semibold text-right">Delay</th>
+                            <th className="px-3 py-2.5 font-semibold text-right">Delay (% / Min)</th>
                             <th className="px-4 py-2.5 font-semibold text-right">Status</th>
                           </tr>
                         </thead>
@@ -838,7 +964,7 @@ export default function App() {
                                   {formatDurationMinutes(t?.liveDurationSeconds ?? null)}
                                 </td>
                                 <td className="px-3 py-2.5 text-right font-mono text-slate-700 tabular-nums whitespace-nowrap">
-                                  {t && t.delayPercent !== null ? `+${t.delayPercent}%` : '—'}
+                                  {formatDelayImpact(t)}
                                 </td>
                                 <td className="px-4 py-2.5 text-right whitespace-nowrap">
                                   <span
@@ -892,7 +1018,8 @@ export default function App() {
               <RepoPanel
                 githubRepoUrl={githubRepoUrl}
                 ntfyTopic={ntfyTopic}
-                delayThresholdPct={delayThresholdPct}
+                thresholdConfig={thresholdConfig}
+                githubLiveVars={githubLiveVars}
                 lastGithubSyncAt={lastGithubSyncAt}
                 syncingThreshold={syncingThreshold}
                 syncStatus={syncStatus}
