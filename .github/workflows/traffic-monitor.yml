@@ -21,6 +21,11 @@ on:
         required: false
         default: 'false'
         type: boolean
+      force_latest_tweet:
+        description: 'Force-send latest @shaheryarhassan X tweet to ntfy even if already seen'
+        required: false
+        default: 'false'
+        type: boolean
 
 permissions:
   contents: read
@@ -45,7 +50,7 @@ jobs:
           restore-keys: |
             rwp-isb-monitor-state-
 
-      - name: Run standalone Rawalpindi-Islamabad traffic monitor
+      - name: Run standalone Rawalpindi-Islamabad traffic & @shaheryarhassan X monitor
         env:
           # Reads your private topic from GitHub Repository Secret NTFY_TOPIC.
           # Add GOOGLE_MAPS_API_KEY (Routes API) and/or TOMTOM_API_KEY in GitHub Secrets for live road delay checks.
@@ -55,9 +60,12 @@ jobs:
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
           GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
           CUSTOM_RSS_FEEDS: ${{ vars.CUSTOM_RSS_FEEDS }}
+          X_TARGET_USER: ${{ vars.X_TARGET_USER || 'shaheryarhassan' }}
+          XTF_NITTER: ${{ vars.XTF_NITTER }}
           DELAY_THRESHOLD_PCT: ${{ vars.DELAY_THRESHOLD_PCT || '35' }}
           ALERT_MAX_AGE_HOURS: ${{ vars.ALERT_MAX_AGE_HOURS || '12' }}
           SEND_TEST: ${{ inputs.send_test || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
           FORCE_GOOGLE_PROBE: ${{ inputs.force_google_probe || 'false' }}
+          FORCE_LATEST_TWEET: ${{ inputs.force_latest_tweet || 'false' }}
         run: node scripts/monitor.mjs

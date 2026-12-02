@@ -422,6 +422,102 @@ function formatRelativeAge(publishedMs: number | null): string {
   return new Date(publishedMs).toLocaleDateString();
 }
 
+interface XtfHydratedTweet {
+  tweet_id: string;
+  author: string;
+  author_name: string;
+  text: string;
+  created_at: string;
+  created_timestamp: number;
+  likes: number;
+  retweets: number;
+  replies: number;
+  views: number;
+  url: string;
+}
+
+async function fetchShaheryarHassanTweetsXtf(username = 'shaheryarhassan'): Promise<XtfHydratedTweet[]> {
+  const discovered = new Set<string>();
+
+  try {
+    const snapRes = await fetch(`https://r.jina.ai/https://x.com/${encodeURIComponent(username)}`, {
+      headers: {
+        'User-Agent': 'x-tweet-fetcher/3.1.0',
+        Accept: 'text/plain, text/markdown, text/html;q=0.9, */*;q=0.8',
+      },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (snapRes.ok) {
+      const snapText = await snapRes.text();
+      const re = new RegExp(`${username}/status/(\\d{15,20})`, 'gi');
+      for (const m of snapText.matchAll(re)) {
+        discovered.add(m[1]);
+      }
+      if (discovered.size === 0) {
+        for (const m of snapText.matchAll(/\/status\/(\d{15,20})/g)) {
+          discovered.add(m[1]);
+        }
+      }
+    }
+  } catch {
+    // Fallback gracefully if snapshot endpoint times out
+  }
+
+  const tweets: XtfHydratedTweet[] = [];
+  for (const id of [...discovered].slice(0, 8)) {
+    try {
+      const fxRes = await fetch(
+        `https://api.fxtwitter.com/${encodeURIComponent(username)}/status/${encodeURIComponent(id)}`,
+        {
+          headers: { 'User-Agent': 'x-tweet-fetcher/3.1.0', Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+      if (!fxRes.ok) continue;
+      const payload = (await fxRes.json()) as {
+        tweet?: {
+          id?: string;
+          text?: string;
+          created_at?: string;
+          created_timestamp?: number;
+          likes?: number;
+          retweets?: number;
+          replies?: number;
+          views?: number;
+          author?: { screen_name?: string; name?: string };
+        };
+      };
+      const tw = payload.tweet;
+      if (!tw || !tw.id || !tw.text) continue;
+      const handle = tw.author?.screen_name || username;
+      if (handle.toLowerCase() !== username.toLowerCase()) continue;
+
+      const createdTs =
+        Number(tw.created_timestamp) ||
+        (tw.created_at ? Math.floor(Date.parse(tw.created_at) / 1000) : 0);
+
+      tweets.push({
+        tweet_id: String(tw.id),
+        author: `@${handle}`,
+        author_name: tw.author?.name || 'Shaheryar Hassan',
+        text: tw.text,
+        created_at: tw.created_at || '',
+        created_timestamp: createdTs,
+        likes: Number(tw.likes || 0),
+        retweets: Number(tw.retweets || 0),
+        replies: Number(tw.replies || 0),
+        views: Number(tw.views || 0),
+        url: `https://x.com/${handle}/status/${tw.id}`,
+      });
+    } catch {
+      // Continue hydrating remaining IDs
+    }
+  }
+
+  tweets.sort((a, b) => b.created_timestamp - a.created_timestamp);
+  return tweets;
+}
+
 async function runOpenIntelligenceScan(forceRefresh = false): Promise<IntelScanResult> {
   if (!forceRefresh && latestIntelScan && latestIntelScan.expiresAt > Date.now()) {
     return latestIntelScan.data;
@@ -444,6 +540,52 @@ async function runOpenIntelligenceScan(forceRefresh = false): Promise<IntelScanR
   const alerts: IntelAlert[] = [];
   const sources: GroundingSource[] = [];
   const seenUris = new Set<string>();
+
+  // 1. Fetch live @shaheryarhassan (CAOTG) tweets via x-tweet-fetcher methodology
+  const xtfTweets = await fetchShaheryarHassanTweetsXtf('shaheryarhassan');
+  const twoDaysAgoSec = Math.floor(Date.now() / 1000) - 48 * 3600;
+  for (const tw of xtfTweets) {
+    if (tw.created_timestamp > 0 && tw.created_timestamp < twoDaysAgoSec) continue;
+    const lower = tw.text.toLowerCase();
+    const matchedCorridor = FOCUS_CORRIDORS.find(
+      (c) =>
+        lower.includes(c.name.toLowerCase()) ||
+        c.watchKeywords.some((kw) => lower.includes(kw.toLowerCase()))
+    );
+    const isVip = VIP_TERMS.some((t) => lower.includes(t));
+    const isBlock = BLOCK_TERMS.some((t) => lower.includes(t)) || lower.includes('accident');
+    const isDiversion = DIVERSION_TERMS.some((t) => lower.includes(t));
+    const category: IncidentCategory = isVip
+      ? 'vip_movement'
+      : isBlock
+        ? 'road_block'
+        : isDiversion
+          ? 'diversion'
+          : 'slow_traffic';
+
+    const firstLine = tw.text.replace(/\s+/g, ' ').trim().slice(0, 120);
+    alerts.push({
+      id: `xtf-${tw.tweet_id}`,
+      corridorId: matchedCorridor?.id ?? null,
+      corridorName: matchedCorridor?.name ?? 'CAOTG (@shaheryarhassan)',
+      category,
+      severity: isVip || isBlock ? 'critical' : 'high',
+      headline: `${tw.author}: ${firstLine}`,
+      details: `${tw.text} (❤️ ${tw.likes} · 🔁 ${tw.retweets} · 👁 ${tw.views})`,
+      sourceLabel: 'X @shaheryarhassan (x-tweet-fetcher)',
+      reportedWindow: formatRelativeAge(tw.created_timestamp ? tw.created_timestamp * 1000 : null),
+      alternateSuggestion:
+        matchedCorridor?.alternateRoute ||
+        'Champ Alerts On The Go (#CAOTG) live X feed update.',
+    });
+    if (!seenUris.has(tw.url)) {
+      seenUris.add(tw.url);
+      sources.push({
+        title: `@shaheryarhassan: ${firstLine}`,
+        uri: tw.url,
+      });
+    }
+  }
 
   await Promise.all(
     feeds.map(async (feed) => {

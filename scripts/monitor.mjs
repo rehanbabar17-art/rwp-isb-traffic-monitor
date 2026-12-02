@@ -71,6 +71,11 @@ const ALERT_MAX_AGE_HOURS = Number(process.env.ALERT_MAX_AGE_HOURS || 12);
 const DRY_RUN = process.env.DRY_RUN === 'true';
 const SEND_TEST = process.env.SEND_TEST === 'true';
 const FORCE_GOOGLE_PROBE = process.env.FORCE_GOOGLE_PROBE === 'true';
+const FORCE_LATEST_TWEET = process.env.FORCE_LATEST_TWEET === 'true';
+const X_TARGET_USER = (cleanSecret(process.env.X_TARGET_USER) || 'shaheryarhassan').replace(/^@/, '');
+const XTF_NITTER = cleanSecret(process.env.XTF_NITTER || process.env.NITTER_URL);
+const XTF_USER_AGENT = 'x-tweet-fetcher/3.1.0';
+const XTF_CACHE_MAX = 500;
 
 const CORRIDORS = [
   {
@@ -640,6 +645,292 @@ async function probeGoogleRoutesBidirectional() {
   return findings;
 }
 
+/**
+ * x-tweet-fetcher (https://github.com/ythx-101/x-tweet-fetcher) Methodology Port
+ * Multi-backend router (Nitter -> Browser Snapshot -> FxTwitter API hydration)
+ * Fetches timeline tweets for @shaheryarhassan without X API keys or login,
+ * normalizes to the unified x-tweet-fetcher schema, and sends each new tweet via ntfy.
+ */
+async function discoverTweetIdsFromNitter(username) {
+  const rawInstances = XTF_NITTER
+    ? XTF_NITTER.split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
+  const instances = rawInstances
+    .map((u) => (u.startsWith('http://') || u.startsWith('https://') ? u.replace(/\/+$/, '') : `https://${u.replace(/\/+$/, '')}`))
+    .filter((u) => validatePublicHttpsUrl(u));
+
+  const discovered = new Set();
+  const browserUa =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+  for (const inst of instances) {
+    for (const pathSuffix of [
+      `/search?f=tweets&q=${encodeURIComponent(`from:${username}`)}`,
+      `/${encodeURIComponent(username)}`,
+    ]) {
+      try {
+        const res = await fetch(`${inst}${pathSuffix}`, {
+          headers: {
+            'User-Agent': browserUa,
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!res.ok) continue;
+        const html = await res.text();
+        const re = new RegExp(`/${username}/status/(\\d{15,20})`, 'gi');
+        for (const m of html.matchAll(re)) {
+          discovered.add(m[1]);
+        }
+        if (discovered.size > 0) {
+          console.log(`[xtf:nitter] Discovered ${discovered.size} tweet IDs from ${inst}`);
+          return [...discovered];
+        }
+      } catch {
+        // Try next Nitter instance
+      }
+    }
+  }
+  return [...discovered];
+}
+
+async function discoverTweetIdsFromSnapshot(username) {
+  const discovered = new Set();
+  const snapshotSources = [
+    {
+      name: 'x-profile-snapshot',
+      url: `https://r.jina.ai/https://x.com/${encodeURIComponent(username)}`,
+    },
+    {
+      name: 'x-Timeline-lang-en',
+      url: `https://r.jina.ai/https://x.com/${encodeURIComponent(username)}?lang=en`,
+    },
+  ];
+
+  for (const src of snapshotSources) {
+    try {
+      const res = await fetch(src.url, {
+        headers: {
+          'User-Agent': XTF_USER_AGENT,
+          Accept: 'text/plain, text/markdown, text/html;q=0.9, */*;q=0.8',
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      const snapshotText = await res.text();
+      const userStatusRe = new RegExp(`${username}/status/(\\d{15,20})`, 'gi');
+      for (const m of snapshotText.matchAll(userStatusRe)) {
+        discovered.add(m[1]);
+      }
+      if (discovered.size === 0) {
+        for (const m of snapshotText.matchAll(/\/status\/(\d{15,20})/g)) {
+          discovered.add(m[1]);
+        }
+      }
+      if (discovered.size > 0) {
+        console.log(`[xtf:snapshot] Discovered ${discovered.size} tweet IDs via ${src.name}`);
+        break;
+      }
+    } catch (err) {
+      console.warn(`[xtf:snapshot] ${src.name} failed:`, err.message);
+    }
+  }
+  return [...discovered];
+}
+
+async function hydrateTweetViaFxTwitter(username, tweetId) {
+  const url = `https://api.fxtwitter.com/${encodeURIComponent(username)}/status/${encodeURIComponent(tweetId)}`;
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': XTF_USER_AGENT,
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  const tw = data?.tweet;
+  if (!tw || !tw.id) return null;
+
+  const authorHandle = tw.author?.screen_name || username;
+  if (authorHandle.toLowerCase() !== username.toLowerCase()) {
+    return null;
+  }
+
+  const mediaList = (tw.media?.all || [])
+    .map((m) => m.url || m.thumbnail_url)
+    .filter(Boolean);
+
+  let quotedTweet = null;
+  if (tw.quote && tw.quote.id) {
+    quotedTweet = {
+      author: `@${tw.quote.author?.screen_name || ''}`,
+      author_name: tw.quote.author?.name || '',
+      text: tw.quote.text || '',
+      tweet_id: String(tw.quote.id),
+      url: `https://x.com/${tw.quote.author?.screen_name || 'i'}/status/${tw.quote.id}`,
+    };
+  }
+
+  const createdTimestamp = Number(tw.created_timestamp) || (tw.created_at ? Math.floor(Date.parse(tw.created_at) / 1000) : 0);
+
+  return {
+    tweet_id: String(tw.id),
+    author: `@${authorHandle}`,
+    author_name: tw.author?.name || username,
+    text: tw.text || '',
+    created_at: tw.created_at || '',
+    created_timestamp: createdTimestamp,
+    likes: Number(tw.likes || 0),
+    retweets: Number(tw.retweets || 0),
+    replies: Number(tw.replies || 0),
+    views: Number(tw.views || 0),
+    media: mediaList,
+    quoted_tweet: quotedTweet,
+    url: `https://x.com/${authorHandle}/status/${tw.id}`,
+  };
+}
+
+async function fetchUserTimelineXtf(username = X_TARGET_USER) {
+  // 1. Try Nitter backend first (if XTF_NITTER configured), then Browser Snapshot fallback
+  const nitterIds = await discoverTweetIdsFromNitter(username);
+  const snapshotIds = await discoverTweetIdsFromSnapshot(username);
+  const allIds = [...new Set([...nitterIds, ...snapshotIds])];
+
+  if (allIds.length === 0) {
+    console.log(`[xtf] No tweet IDs discovered for @${username} on this cycle.`);
+    return [];
+  }
+
+  // 2. Hydrate each discovered tweet ID via FxTwitter API (x-tweet-fetcher unified schema)
+  const hydrated = [];
+  for (const id of allIds.slice(0, 12)) {
+    try {
+      const tw = await hydrateTweetViaFxTwitter(username, id);
+      if (tw && tw.text) {
+        hydrated.push(tw);
+      }
+    } catch (err) {
+      console.warn(`[xtf:fxtwitter] Failed hydrating tweet ${id}:`, err.message);
+    }
+  }
+
+  // Sort chronologically oldest -> newest by tweet_id (BigInt)
+  hydrated.sort((a, b) => {
+    try {
+      const idA = BigInt(a.tweet_id);
+      const idB = BigInt(b.tweet_id);
+      return idA < idB ? -1 : idA > idB ? 1 : 0;
+    } catch {
+      return a.created_timestamp - b.created_timestamp;
+    }
+  });
+
+  console.log(`[xtf] Hydrated ${hydrated.length} tweets for @${username} via FxTwitter.`);
+  return hydrated;
+}
+
+function formatPktTime(epochSeconds) {
+  if (!epochSeconds) return '';
+  const pktDate = new Date((epochSeconds + 5 * 3600) * 1000);
+  const yyyy = pktDate.getUTCFullYear();
+  const mm = String(pktDate.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(pktDate.getUTCDate()).padStart(2, '0');
+  const hh = String(pktDate.getUTCHours()).padStart(2, '0');
+  const min = String(pktDate.getUTCMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${min} PKT`;
+}
+
+async function processUserTweetsAndNotify(state, username = X_TARGET_USER) {
+  const tweets = await fetchUserTimelineXtf(username);
+  if (tweets.length === 0) return 0;
+
+  const seenList = Array.isArray(state.seenTweetIds) ? [...state.seenTweetIds] : [];
+  const seenSet = new Set(seenList);
+  const isFirstBaseline = seenSet.size === 0;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const recentWindowSec = isFirstBaseline ? 24 * 3600 : 48 * 3600;
+
+  const tweetsToSend = [];
+
+  for (const tw of tweets) {
+    const ageSec = tw.created_timestamp > 0 ? Math.max(0, nowSec - tw.created_timestamp) : 0;
+    const isOldPinned = tw.created_timestamp > 0 && ageSec > recentWindowSec;
+
+    if (seenSet.has(tw.tweet_id)) {
+      continue;
+    }
+
+    // Always mark discovered IDs as seen so old pinned tweets are never re-processed
+    seenSet.add(tw.tweet_id);
+    seenList.push(tw.tweet_id);
+
+    if (isOldPinned) {
+      console.log(`[xtf] Skipping old pinned tweet ${tw.tweet_id} from ${tw.created_at}`);
+      continue;
+    }
+
+    tweetsToSend.push(tw);
+  }
+
+  // If user requested FORCE_LATEST_TWEET=true and no unseen tweets were queued, send the newest tweet
+  if (FORCE_LATEST_TWEET && tweetsToSend.length === 0 && tweets.length > 0) {
+    tweetsToSend.push(tweets[tweets.length - 1]);
+  }
+
+  let sentCount = 0;
+  for (const tw of tweetsToSend) {
+    const lower = tw.text.toLowerCase();
+    const isUrgentTraffic =
+      lower.includes('accident') ||
+      lower.includes('block') ||
+      lower.includes('closed') ||
+      lower.includes('vip') ||
+      lower.includes('jam') ||
+      lower.includes('alert') ||
+      lower.includes('expressway') ||
+      lower.includes('srinagar') ||
+      lower.includes('murree') ||
+      lower.includes('ijp');
+
+    const pktStr = formatPktTime(tw.created_timestamp);
+    const bodyLines = [tw.text.trim()];
+    if (tw.quoted_tweet && tw.quoted_tweet.text) {
+      bodyLines.push('');
+      bodyLines.push(`Quoting ${tw.quoted_tweet.author}: "${tw.quoted_tweet.text.slice(0, 220)}"`);
+    }
+    if (tw.media && tw.media.length > 0) {
+      bodyLines.push('');
+      bodyLines.push(`Media: ${tw.media[0]}`);
+    }
+    bodyLines.push('');
+    bodyLines.push(
+      `Posted: ${pktStr || tw.created_at} · ❤️ ${tw.likes} · 🔁 ${tw.retweets} · 👁 ${tw.views}`
+    );
+    bodyLines.push(`Link: ${tw.url}`);
+
+    const title = isUrgentTraffic
+      ? `X Alert ${tw.author} (${tw.author_name})`
+      : `New Post from ${tw.author} (${tw.author_name})`;
+
+    await publishNtfy({
+      title,
+      message: bodyLines.join('\n'),
+      priority: isUrgentTraffic ? 5 : 4,
+      tags: isUrgentTraffic ? ['rotating_light', 'bird'] : ['bird', 'bell'],
+      clickUrl: tw.url,
+    });
+    sentCount += 1;
+    console.log(`[xtf -> ntfy] Sent tweet ${tw.tweet_id} (${pktStr}): ${tw.text.replace(/\s+/g, ' ').slice(0, 100)}`);
+  }
+
+  state.seenTweetIds = seenList.slice(-XTF_CACHE_MAX);
+  state.lastTweetSyncAt = new Date().toISOString();
+  saveState(state);
+  return sentCount;
+}
+
 function loadState() {
   try {
     if (fs.existsSync(STATE_FILE)) {
@@ -648,7 +939,7 @@ function loadState() {
   } catch {
     // Ignore corrupt state
   }
-  return { lastHash: '', lastDispatchedAt: null };
+  return { lastHash: '', lastDispatchedAt: null, seenTweetIds: [], lastTweetSyncAt: null };
 }
 
 function saveState(state) {
@@ -703,23 +994,29 @@ async function publishNtfy({ title, message, priority = 4, tags = ['rotating_lig
 }
 
 async function main() {
-  console.log(`=== Twin Cities Bidirectional Traffic Monitor @ ${new Date().toISOString()} ===`);
+  console.log(`=== Twin Cities Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`);
   console.log(
-    `Providers active: Open RSS/News Feeds (ON), TomTom Bidirectional (${TOMTOM_API_KEY ? 'ON' : 'OFF'}), Google Routes Bidirectional (${GOOGLE_MAPS_API_KEY ? 'ON' : 'OFF'})`
+    `Providers active: x-tweet-fetcher @${X_TARGET_USER} (ON), Open RSS/News Feeds (ON), TomTom Bidirectional (${TOMTOM_API_KEY ? 'ON' : 'OFF'}), Google Routes Bidirectional (${GOOGLE_MAPS_API_KEY ? 'ON' : 'OFF'})`
   );
+
+  const prev = loadState();
+  if (!fs.existsSync(STATE_FILE)) {
+    saveState(prev);
+  }
 
   if (SEND_TEST) {
     await publishNtfy({
-      title: 'Twin Cities Traffic Watch — Bidirectional Monitor Active',
+      title: 'Twin Cities Traffic & @shaheryarhassan X Watch — Active',
       message:
-        'Test alert from your standalone GitHub Actions monitor (checking both directions across Old Airport Rd, Gulberg Ave, Islamabad Hwy, 9th Ave, Murree Rd, Club Rd, Srinagar Hwy, and Jinnah Ave).',
+        'Test alert from your standalone GitHub Actions monitor (checking @shaheryarhassan tweets via x-tweet-fetcher + both directions across all 8 Rawalpindi/Islamabad corridors).',
       priority: 3,
       tags: ['white_check_mark', 'car'],
     });
     return;
   }
 
-  const [rssAlerts, tomtomFindings, googleFindings] = await Promise.all([
+  const [tweetSentCount, rssAlerts, tomtomFindings, googleFindings] = await Promise.all([
+    processUserTweetsAndNotify(prev, X_TARGET_USER),
     scanOpenRssFeeds(),
     probeTomTomBidirectional(),
     probeGoogleRoutesBidirectional(),
@@ -727,13 +1024,10 @@ async function main() {
 
   const liveTrafficFindings = [...tomtomFindings, ...googleFindings];
 
-  const prev = loadState();
-  if (!fs.existsSync(STATE_FILE)) {
-    saveState(prev);
-  }
-
   if (rssAlerts.length === 0 && liveTrafficFindings.length === 0) {
-    console.log('No active roadblocks, VIP closures, or heavy delays detected in either direction.');
+    console.log(
+      `No additional corridor roadblocks or heavy route delays detected (dispatched ${tweetSentCount} new @${X_TARGET_USER} tweet notification${tweetSentCount === 1 ? '' : 's'}).`
+    );
     return;
   }
 
