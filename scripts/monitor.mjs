@@ -375,26 +375,38 @@ function parseSeconds(str) {
  * 2-Loop Checkpoint Scheduler (UTC+5 / PKT):
  *  - Active Google Routes window: 07:00 AM to 12:00 AM (Midnight) PKT every 15 minutes
  *    (69 slots/day × 2 API calls = 138 calls/day <= 4,278 calls/month < 5,000 free cap).
- *  - Nighttime quiet hours (00:15 AM - 06:45 AM PKT): Google Routes pauses to preserve free quota
- *    while @shaheryarhassan X monitoring keeps running 24/7.
+ *  - Late-night quiet hours (12:01 AM to 06:45 AM PKT): Any 24/7 cron or workflow_dispatch
+ *    call arriving during 00:01–06:45 PKT is strictly ignored for Google Maps Routes to
+ *    preserve the 5,000/mo free tier while @shaheryarhassan X monitoring keeps running 24/7.
  *  - Override anytime with `FORCE_GOOGLE_PROBE=true`.
  */
 function getRoundedPktSlot(nowMs = Date.now()) {
   const pktDate = new Date(nowMs + 5 * 3600 * 1000);
-  const totalMin = pktDate.getUTCHours() * 60 + pktDate.getUTCMinutes();
-  const roundedMin = Math.round(totalMin / 15) * 15;
-  const wrapped = ((roundedMin % 1440) + 1440) % 1440;
-  const hhNum = Math.floor(wrapped / 60);
+  const rawHHNum = pktDate.getUTCHours();
+  const rawMMNum = pktDate.getUTCMinutes();
+  const rawTotalMin = rawHHNum * 60 + rawMMNum;
+  const rawTime = `${String(rawHHNum).padStart(2, '0')}:${String(rawMMNum).padStart(2, '0')}`;
+
+  const roundedTotalMin = Math.round(rawTotalMin / 15) * 15;
+  const slotDate = new Date(pktDate.getTime() + (roundedTotalMin - rawTotalMin) * 60000);
+  const hhNum = slotDate.getUTCHours();
   const hh = String(hhNum).padStart(2, '0');
-  const mm = String(wrapped % 60).padStart(2, '0');
-  const yyyy = pktDate.getUTCFullYear();
-  const mo = String(pktDate.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(pktDate.getUTCDate()).padStart(2, '0');
+  const mm = String(slotDate.getUTCMinutes()).padStart(2, '0');
+  const yyyy = slotDate.getUTCFullYear();
+  const mo = String(slotDate.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(slotDate.getUTCDate()).padStart(2, '0');
   return {
+    rawTotalMin,
+    rawTime,
     hhNum,
     slotTime: `${hh}:${mm}`,
     slotKey: `${yyyy}-${mo}-${dd} ${hh}:${mm}`,
   };
+}
+
+function isLateNightQuietPkt(rawTotalMin) {
+  // Strictly ignore 12:01 AM (00:01 = 1) through 06:45 AM (06:45 = 405) PKT
+  return rawTotalMin >= 1 && rawTotalMin <= 6 * 60 + 45;
 }
 
 function isWithinPktDaytimeWindow(hhNum, slotTime) {
@@ -402,16 +414,23 @@ function isWithinPktDaytimeWindow(hhNum, slotTime) {
   return slotTime === '00:00' || (hhNum >= 7 && hhNum <= 23);
 }
 
-function shouldRunGoogleProbe(state) {
+function shouldRunGoogleProbe(state, nowMs = Date.now()) {
   if (!GOOGLE_MAPS_API_KEY) return { run: false, reason: 'GOOGLE_MAPS_API_KEY missing', slotKey: '' };
-  const { hhNum, slotTime, slotKey } = getRoundedPktSlot();
+  const { rawTotalMin, rawTime, hhNum, slotTime, slotKey } = getRoundedPktSlot(nowMs);
   if (FORCE_GOOGLE_PROBE) {
-    return { run: true, reason: `FORCE_GOOGLE_PROBE=true (${slotTime} PKT)`, slotKey };
+    return { run: true, reason: `FORCE_GOOGLE_PROBE=true (${rawTime} PKT)`, slotKey };
+  }
+  if (isLateNightQuietPkt(rawTotalMin)) {
+    return {
+      run: false,
+      reason: `Ignored late-night call (${rawTime} PKT falls inside 12:01 AM - 06:45 AM PKT quiet hours)`,
+      slotKey,
+    };
   }
   if (!isWithinPktDaytimeWindow(hhNum, slotTime)) {
     return {
       run: false,
-      reason: `Overnight quiet window (${slotTime} PKT; Google probes run 07:00 AM - 12:00 AM PKT)`,
+      reason: `Outside active window (${rawTime} PKT -> slot ${slotTime}; active 07:00 AM - 12:00 AM PKT)`,
       slotKey,
     };
   }
@@ -422,7 +441,7 @@ function shouldRunGoogleProbe(state) {
       slotKey,
     };
   }
-  return { run: true, reason: `PKT 07:00-00:00 slot ${slotTime} matched`, slotKey };
+  return { run: true, reason: `PKT 07:00-00:00 slot ${slotTime} matched (at ${rawTime} PKT)`, slotKey };
 }
 
 function buildGoogleWaypoint(stop, isIntermediate = false) {

@@ -495,9 +495,9 @@ export function RepoPanel({
             */15 * * * *
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Executes every 15 minutes 24/7 for{' '}
-            <span className="font-mono">@shaheryarhassan</span> X alerts, plus 2 Regional Checkpoint
-            Loop Google Routes calls every 15 mins from 07:00 AM to 12:00 AM PKT (&le;4,278
+            Executes 24/7 for <span className="font-mono">@shaheryarhassan</span> X alerts, plus 2
+            Regional Checkpoint Loop Google Routes calls every 15 mins from 07:00 AM to 12:00 AM
+            PKT (calls between 12:01 AM &ndash; 06:45 AM PKT are automatically ignored; &le;4,278
             calls/mo &lt; 5,000 free cap).
           </p>
         </div>
