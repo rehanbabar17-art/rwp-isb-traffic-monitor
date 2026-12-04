@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  CHECKPOINT_LOOPS,
   FOCUS_CORRIDORS,
   isDelayThresholdExceeded,
+  type CheckpointStopSpec,
   type CorridorDefinition,
   type CorridorTelemetry,
   type DelayEvalMode,
@@ -1010,6 +1012,116 @@ app.post('/api/corridors/probe', async (req, res) => {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to probe corridors';
+    res.status(500).json({ error: message });
+  }
+});
+
+function buildGoogleWaypoint(stop: CheckpointStopSpec, isIntermediate = false) {
+  const base: Record<string, unknown> = stop.latLng
+    ? {
+        location: {
+          latLng: { latitude: stop.latLng.lat, longitude: stop.latLng.lng },
+          ...(typeof stop.heading === 'number' ? { heading: stop.heading } : {}),
+        },
+      }
+    : { address: stop.address };
+  if (isIntermediate) {
+    base.vehicleStopover = true;
+  }
+  return base;
+}
+
+app.post('/api/loops/probe', async (_req, res) => {
+  const apiKey = getMapsApiKey();
+  if (!apiKey) {
+    res.status(400).json({ error: 'GOOGLE_MAPS_API_KEY not configured on server.' });
+    return;
+  }
+
+  try {
+    const loopsOut = [];
+    for (const loop of CHECKPOINT_LOOPS) {
+      const response = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': apiKey,
+          'X-Goog-FieldMask':
+            'routes.duration,routes.staticDuration,routes.distanceMeters,routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters,routes.legs.startLocation,routes.legs.endLocation',
+        },
+        body: JSON.stringify({
+          origin: buildGoogleWaypoint(loop.origin, false),
+          intermediates: loop.stops.map((s) => buildGoogleWaypoint(s, true)),
+          destination: buildGoogleWaypoint(loop.destination, false),
+          travelMode: 'DRIVE',
+          routingPreference: 'TRAFFIC_AWARE',
+          languageCode: 'en-US',
+          regionCode: 'PK',
+          units: 'METRIC',
+        }),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: { message?: string };
+        routes?: Array<{
+          duration?: string;
+          staticDuration?: string;
+          distanceMeters?: number;
+          legs?: Array<{
+            duration?: string;
+            staticDuration?: string;
+            distanceMeters?: number;
+            startLocation?: { latLng?: { latitude: number; longitude: number } };
+            endLocation?: { latLng?: { latitude: number; longitude: number } };
+          }>;
+        }>;
+      };
+
+      if (!response.ok) {
+        loopsOut.push({
+          id: loop.id,
+          name: loop.name,
+          error: payload?.error?.message || `HTTP ${response.status}`,
+          legs: [],
+        });
+        continue;
+      }
+
+      const route = payload.routes?.[0];
+      const legs = (route?.legs || []).map((leg, i) => {
+        const spec = loop.legs[i];
+        const liveSec = parseDurationSeconds(leg.duration) ?? 0;
+        const staticSec = parseDurationSeconds(leg.staticDuration) ?? 0;
+        const delaySec = Math.max(0, liveSec - staticSec);
+        const delayPct = staticSec > 0 ? Math.round((delaySec / staticSec) * 100) : 0;
+        return {
+          index: i,
+          id: spec?.id || `leg-${i}`,
+          segmentName: spec?.segmentName || `Leg ${i + 1}`,
+          directionLabel: spec?.directionLabel || '',
+          distanceMeters: leg.distanceMeters ?? 0,
+          liveSec,
+          staticSec,
+          delaySec,
+          delayPct,
+          startLocation: leg.startLocation?.latLng || null,
+          endLocation: leg.endLocation?.latLng || null,
+        };
+      });
+
+      loopsOut.push({
+        id: loop.id,
+        name: loop.name,
+        totalDistanceMeters: route?.distanceMeters ?? 0,
+        totalLiveSec: parseDurationSeconds(route?.duration) ?? 0,
+        totalStaticSec: parseDurationSeconds(route?.staticDuration) ?? 0,
+        legs,
+      });
+    }
+
+    res.json({ probedAt: new Date().toISOString(), loops: loopsOut });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to probe checkpoint loops';
     res.status(500).json({ error: message });
   }
 });

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
+  CHECKPOINT_LOOPS,
   FOCUS_CORRIDORS,
   formatThresholdRuleLabel,
   type DelayEvalMode,
@@ -107,7 +108,7 @@ export function RepoPanel({
       name: 'GOOGLE_MAPS_API_KEY',
       required: 'Configured Secret',
       purpose:
-        `Runs independent t=NOW Google Maps Routes API v2 bidirectional checks across all ${FOCUS_CORRIDORS.length} corridors (${FOCUS_CORRIDORS.length * 2} legs) during 15 PKT peak commute slots/day (<=4,650 calls/mo < 5,000 free cap).`,
+        `Probes 2 Regional Checkpoint Loops (2 calls/run covering ${CHECKPOINT_LOOPS.reduce((a, l) => a + l.legs.length, 0)} bidirectional road segments) every 15 mins from 07:00 AM to 12:00 AM PKT (<=4,278 calls/mo < 5,000 free cap).`,
     },
     {
       name: 'DELAY_THRESHOLD_PCT',
@@ -495,24 +496,24 @@ export function RepoPanel({
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
             Executes every 15 minutes 24/7 for{' '}
-            <span className="font-mono">@shaheryarhassan</span> X alerts, plus 15 PKT peak-slot
-            independent <span className="font-mono">t=NOW</span> Google Routes probes per corridor
-            (&le;4,650 calls/mo &lt; 5,000 free cap).
+            <span className="font-mono">@shaheryarhassan</span> X alerts, plus 2 Regional Checkpoint
+            Loop Google Routes calls every 15 mins from 07:00 AM to 12:00 AM PKT (&le;4,278
+            calls/mo &lt; 5,000 free cap).
           </p>
         </div>
 
         <div className="border border-slate-200 bg-white p-5">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
             <ShieldCheck className="h-4 w-4 text-slate-500" />
-            Per-Route ntfy Dispatch
+            Per-Segment ntfy Dispatch
           </div>
           <div className="mt-2 font-mono text-xl font-semibold text-slate-900 tabular-nums">
-            {FOCUS_CORRIDORS.length * 2} Legs ({FOCUS_CORRIDORS.length} Roads)
+            {CHECKPOINT_LOOPS.reduce((a, l) => a + l.legs.length, 0)} Segments (2 Loops)
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Dispatches a separate <span className="font-mono">ntfy</span> notification for each
-            congested route and each cleared route, plus every new{' '}
-            <span className="font-mono">@shaheryarhassan</span> X post.
+            Dispatches a separate <span className="font-mono">ntfy</span> notification naming the
+            exact choked checkpoint segment (e.g. Koral &rarr; Khanna Pul) when congested or
+            cleared, plus every new <span className="font-mono">@shaheryarhassan</span> X post.
           </p>
         </div>
 
@@ -595,8 +596,43 @@ export function RepoPanel({
       <div className="border border-slate-200 bg-white">
         <div className="border-b border-slate-200 px-5 py-3.5">
           <h3 className="text-sm font-semibold text-slate-900">
-            Automated Corridor Coverage ({FOCUS_CORRIDORS.length} Focus Roads × 2 Directions ={' '}
-            {FOCUS_CORRIDORS.length * 2} Legs)
+            2-Loop Checkpoint Coverage ({CHECKPOINT_LOOPS.reduce((a, l) => a + l.legs.length, 0)}{' '}
+            Choke-Point Segments · 2 API Calls/Run · 07:00 AM – 12:00 AM PKT)
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-600">
+            Every scheduled 15-minute run breaks both journeys into individual checkpoint-to-checkpoint
+            segments so you get alerted on the exact congested stretch.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 divide-y divide-slate-200 lg:grid-cols-2 lg:divide-y-0">
+          {CHECKPOINT_LOOPS.map((loop) => (
+            <div key={loop.id} className="p-5 lg:first:border-r lg:border-slate-200">
+              <div className="text-sm font-semibold text-slate-900">{loop.name}</div>
+              <p className="mt-1 text-xs text-slate-600">{loop.description}</p>
+              <ol className="mt-3 space-y-1.5 text-xs">
+                {loop.legs.map((leg, i) => (
+                  <li
+                    key={leg.id}
+                    className="flex items-start justify-between gap-3 border-b border-slate-100 pb-1.5 last:border-b-0"
+                  >
+                    <span className="text-slate-800">
+                      <span className="mr-1.5 font-mono text-[11px] font-semibold text-slate-500">
+                        {String(i + 1).padStart(2, '0')}
+                      </span>
+                      <span className="font-medium">{leg.corridorName}:</span> {leg.segmentName}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 px-5 py-3.5">
+          <h3 className="text-sm font-semibold text-slate-900">
+            Dashboard Focus Corridors ({FOCUS_CORRIDORS.length} Roads)
           </h3>
         </div>
         <div className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-2 md:divide-y-0">

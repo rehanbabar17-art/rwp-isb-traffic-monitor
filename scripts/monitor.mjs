@@ -1,24 +1,21 @@
 #!/usr/bin/env node
 /**
- * Twin Cities Traffic Monitor (Rawalpindi & Islamabad) — Bidirectional & Free-Tier Optimized
+ * Twin Cities Traffic Monitor (Rawalpindi & Islamabad) — 2-Loop Checkpoint & Free-Tier Optimized
  *
  * 100% standalone Node.js 22 script — ZERO npm dependencies and ZERO dependency on Google AI Studio.
- * Designed to run automatically on GitHub Actions every 15 minutes (`* / 15 * * * *`) or locally via `node scripts/monitor.mjs`.
+ * Designed to run automatically on GitHub Actions every 15 minutes or locally via `node scripts/monitor.mjs`.
  *
- * Bidirectional Coverage (Both Carriageways on all 10 Corridors = 20 Legs):
- *  - Evaluates BOTH directions (Inbound & Outbound) on every road so directional VIP blocks,
- *    checkpoint bottlenecks (e.g. Gulberg -> Faizabad vs Faizabad -> Gulberg), and one-way
- *    closures are never missed.
+ * 2-Loop Checkpoint Coverage (27 Bidirectional Road Segments across 10 Corridors):
+ *  - Loop 1 (15 segments): Telenor 345 HQ (Gulberg) -> Gulberg Interchange -> Koral -> Khanna Pul ->
+ *    Faizabad -> Rawal Dam -> Serena -> D-Chowk / Blue Area -> Centaurus / F-8 -> return to Telenor HQ.
+ *  - Loop 2 (12 segments): Chaklala Scheme 3 -> Old Airport Rd -> Rawal Rd -> Murree Rd (RWP) ->
+ *    Faizabad -> IJP / 9th Ave -> Srinagar Hwy (G-13 <-> Zero Point) -> return to Rawal Rd Turn.
  *
- * Free-Tier & Accuracy Optimization:
- *  1. x-tweet-fetcher (@shaheryarhassan X monitor via Nitter + Snapshot + FxTwitter):
- *     Runs 24/7 every 15 minutes (100% free, zero API keys).
- *  2. Google Maps Routes API v2 (set GOOGLE_MAPS_API_KEY):
- *     - Probes each of the 10 corridors independently (`origin -> dest -> origin`) at t = NOW
- *       so later corridors never suffer chained multi-hour future-time decay back to staticDuration.
- *     - Scheduled across 15 PKT peak commute slots/day (07:45–09:30 & 17:00–19:30 PKT):
- *       15 slots/day × 10 calls = 150 calls/day (~4,500–4,650 calls/mo < 5,000 free Pro cap).
- *     - Override anytime with `FORCE_GOOGLE_PROBE=true` to probe Google Routes immediately.
+ * Free-Tier & Quota Math (100% inside Google Maps Routes Pro 5,000 FREE calls/month cap):
+ *  1. x-tweet-fetcher (@shaheryarhassan X monitor): Runs 24/7 every 15 minutes (100% free).
+ *  2. Google Maps Routes API v2 (2 calls/run × 69 15-min slots between 07:00 AM and 12:00 AM PKT):
+ *     138 calls/day × 31 days = 4,278 calls/month (< 5,000 free cap).
+ *     Override anytime with `FORCE_GOOGLE_PROBE=true`.
  */
 
 import fs from 'node:fs';
@@ -95,118 +92,256 @@ function formatThresholdRule() {
   return `>+${DELAY_THRESHOLD_PCT}% (Only %)`;
 }
 
-const CORRIDORS = [
+const CHECKPOINT_LOOPS = [
   {
-    id: 'old-airport-road',
-    name: 'Old Airport Road',
-    city: 'Rawalpindi',
-    forwardLabel: 'Chaklala Scheme III -> Koral Chowk',
-    reverseLabel: 'Koral Chowk -> Chaklala Scheme III',
-    originAddress: 'Chaklala Scheme 3, Old Airport Road, Rawalpindi, Pakistan',
-    destinationAddress: 'Koral Chowk, Islamabad Expressway, Islamabad, Pakistan',
-    alternate: 'Chaklala Cantt inner link via Airport Link Road or Gulzar-e-Quaid service lane',
-    keywords: ['old airport road', 'chaklala', 'nur khan', 'amma chowk', 'scheme 3', 'scheme iii'],
+    id: 'loop-1-expressway-blue-area',
+    name: 'Loop 1 · Gulberg (Telenor HQ) <-> Expressway <-> Club Rd <-> Blue Area',
+    origin: {
+      label: 'Telenor 345 HQ (Gulberg Greens)',
+      address: '345 Telenor Campus, Gulberg Greens, Islamabad, Pakistan',
+    },
+    stops: [
+      { label: 'Gulberg Interchange (Inbound)', latLng: { lat: 33.5980, lng: 73.1365 }, heading: 318 },
+      { label: 'Koral Chowk (Inbound)', latLng: { lat: 33.6095, lng: 73.1288 }, heading: 332 },
+      { label: 'Khanna Pul (Inbound)', latLng: { lat: 33.6345, lng: 73.1145 }, heading: 315 },
+      { label: 'Faizabad (Murree Rd Northbound)', latLng: { lat: 33.6635, lng: 73.0865 }, heading: 35 },
+      { label: 'Rawal Dam Chowk (Northbound)', latLng: { lat: 33.6980, lng: 73.1115 }, heading: 10 },
+      { label: 'Serena Hotel (Club Rd)', address: 'Serena Hotel, Club Road, Islamabad, Pakistan' },
+      { label: 'D-Chowk (Blue Area)', address: 'D-Chowk, Jinnah Avenue, Islamabad, Pakistan' },
+      { label: 'The Centaurus (Jinnah Ave / F-8)', latLng: { lat: 33.7078, lng: 73.0498 } },
+      { label: 'Serena Hotel (Return)', address: 'Serena Hotel, Club Road, Islamabad, Pakistan' },
+      { label: 'Rawal Dam Chowk (Southbound)', latLng: { lat: 33.6948, lng: 73.1100 }, heading: 225 },
+      { label: 'Faizabad (Expressway Outbound)', latLng: { lat: 33.6510, lng: 73.0920 }, heading: 135 },
+      { label: 'Khanna Pul (Outbound)', latLng: { lat: 33.6275, lng: 73.1210 }, heading: 150 },
+      { label: 'Koral Chowk (Outbound)', latLng: { lat: 33.6030, lng: 73.1325 }, heading: 142 },
+      { label: 'Gulberg Interchange (Outbound)', latLng: { lat: 33.5995, lng: 73.1355 }, heading: 140 },
+    ],
+    destination: {
+      label: 'Telenor 345 HQ (Gulberg Greens)',
+      address: '345 Telenor Campus, Gulberg Greens, Islamabad, Pakistan',
+    },
+    legs: [
+      {
+        id: 'loop1-gulberg-ave-in',
+        corridorId: 'gulberg-avenue',
+        corridorName: 'Gulberg Avenue',
+        segmentName: 'Telenor HQ (Gulberg Greens) -> Gulberg Interchange',
+        alternate: 'Use Koral Service Road or PWD / Naval Anchorage link roads',
+      },
+      {
+        id: 'loop1-hwy-gulberg-koral',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Gulberg Interchange -> Koral Chowk',
+        alternate: 'Use Koral Service Road or Lehtrar Rd via Tramri',
+      },
+      {
+        id: 'loop1-hwy-koral-khanna',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Koral Chowk -> Khanna Pul',
+        alternate: 'Use Lehtrar Road -> Park Road -> Rawal Chowk bypass',
+      },
+      {
+        id: 'loop1-hwy-khanna-faizabad',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Khanna Pul -> Faizabad Interchange',
+        alternate: 'Use Park Road -> Rawal Dam or IJP Road -> 9th Avenue',
+      },
+      {
+        id: 'loop1-murree-isb-in',
+        corridorId: 'murree-road-islamabad',
+        corridorName: 'Murree Road (Faizabad - Rawal Dam)',
+        segmentName: 'Faizabad -> Rawal Dam Chowk',
+        alternate: 'Use Srinagar Highway -> 7th Avenue bypass',
+      },
+      {
+        id: 'loop1-club-in',
+        corridorId: 'club-road',
+        corridorName: 'Club Road',
+        segmentName: 'Rawal Dam Chowk -> Serena Hotel',
+        alternate: 'Use 7th Avenue -> Margalla Road or Srinagar Highway',
+      },
+      {
+        id: 'loop1-serena-dchowk',
+        corridorId: 'jinnah-avenue',
+        corridorName: 'Jinnah Avenue',
+        segmentName: 'Serena Hotel -> D-Chowk / Blue Area',
+        alternate: 'Use Margalla Road or Khayaban-e-Suharwardy',
+      },
+      {
+        id: 'loop1-jinnah-west',
+        corridorId: 'jinnah-avenue',
+        corridorName: 'Jinnah Avenue',
+        segmentName: 'D-Chowk / Blue Area -> Centaurus / F-8',
+        alternate: 'Use Margalla Road (parallel north) or Nazim-ud-Din Road',
+      },
+      {
+        id: 'loop1-jinnah-east',
+        corridorId: 'jinnah-avenue',
+        corridorName: 'Jinnah Avenue',
+        segmentName: 'Centaurus / Blue Area -> D-Chowk -> Serena Hotel',
+        alternate: 'Use Margalla Road or Srinagar Highway via Zero Point',
+      },
+      {
+        id: 'loop1-club-out',
+        corridorId: 'club-road',
+        corridorName: 'Club Road',
+        segmentName: 'Serena Hotel -> Rawal Dam Chowk',
+        alternate: 'Use Srinagar Highway -> Zero Point -> Faizabad',
+      },
+      {
+        id: 'loop1-murree-isb-out',
+        corridorId: 'murree-road-islamabad',
+        corridorName: 'Murree Road (Faizabad - Rawal Dam)',
+        segmentName: 'Rawal Dam Chowk -> Faizabad',
+        alternate: 'Use Park Road -> Khanna Pul or Srinagar Hwy -> Zero Point',
+      },
+      {
+        id: 'loop1-hwy-faizabad-khanna',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Faizabad Interchange -> Khanna Pul',
+        alternate: 'Use Park Road -> Lehtrar Road or IJP -> Old Airport Rd',
+      },
+      {
+        id: 'loop1-hwy-khanna-koral',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Khanna Pul -> Koral Chowk',
+        alternate: 'Use Airport Link / Chaklala Scheme III service roads',
+      },
+      {
+        id: 'loop1-hwy-koral-gulberg',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Koral Chowk -> Gulberg Interchange',
+        alternate: 'Use Koral Service Road or PWD link road',
+      },
+      {
+        id: 'loop1-gulberg-ave-out',
+        corridorId: 'gulberg-avenue',
+        corridorName: 'Gulberg Avenue',
+        segmentName: 'Gulberg Interchange -> Telenor HQ (Gulberg Greens)',
+        alternate: 'Use Koral Service Road / Gulberg back entrance',
+      },
+    ],
   },
   {
-    id: 'rawal-road',
-    name: 'Rawal Road',
-    city: 'Rawalpindi',
-    forwardLabel: 'Old Airport Rd Turn -> Chandni Chowk (Murree Rd)',
-    reverseLabel: 'Chandni Chowk (Murree Rd) -> Old Airport Rd Turn',
-    originAddress: 'Rawal Road Turn, Old Airport Road, Rawalpindi, Pakistan',
-    destinationAddress: 'Chandni Chowk, Rawal Road and Murree Road, Rawalpindi, Pakistan',
-    alternate: 'Murree Road via Marrir Chowk / Committee Chowk or Tipu Road',
-    keywords: ['rawal road', 'chandni chowk', 'flying club chowk', 'farooq-e-azam road'],
-  },
-  {
-    id: 'gulberg-avenue',
-    name: 'Gulberg Avenue',
-    city: 'Islamabad',
-    forwardLabel: 'Gulberg Greens -> Expressway Interchange',
-    reverseLabel: 'Expressway Interchange -> Gulberg Greens',
-    originAddress: 'Gulberg Greens, Islamabad, Pakistan',
-    destinationAddress: 'Gulberg Interchange, Islamabad Expressway, Islamabad, Pakistan',
-    alternate: 'Koral Service Road or PWD / Naval Anchorage link roads',
-    keywords: ['gulberg avenue', 'gulberg greens', 'gulberg interchange', 'gulberg expressway'],
-  },
-  {
-    id: 'islamabad-highway',
-    name: 'Islamabad Highway',
-    city: 'Twin Cities',
-    forwardLabel: 'Gulberg Interchange -> Faizabad',
-    reverseLabel: 'Faizabad -> Gulberg Interchange',
-    originAddress: 'Gulberg Interchange, Islamabad Expressway, Islamabad, Pakistan',
-    destinationAddress: 'Faizabad Interchange, Islamabad, Pakistan',
-    alternate: 'Lehtrar Road, Park Road, or 9th Avenue -> IJP Road bypass',
-    keywords: ['islamabad highway', 'islamabad expressway', 'gulberg', 'faizabad', 'khanna pul', 'koral chowk', 'sohan', 't-chowk', 'zero point'],
-  },
-  {
-    id: 'murree-road',
-    name: 'Murree Road (Rawalpindi)',
-    city: 'Rawalpindi',
-    forwardLabel: 'Faizabad -> Committee Chowk',
-    reverseLabel: 'Committee Chowk -> Faizabad',
-    originAddress: 'Faizabad Interchange, Rawalpindi, Pakistan',
-    destinationAddress: 'Committee Chowk, Murree Road, Rawalpindi, Pakistan',
-    alternate: 'Rawal Road, Saidpur Road, or IJP Road to bypass Chandni Chowk / Shamsabad',
-    keywords: ['murree road', 'committee chowk', 'chandni chowk', 'shamsabad', '6th road', 'sixth road', 'liaquat bagh', 'marir chowk'],
-  },
-  {
-    id: 'murree-road-islamabad',
-    name: 'Murree Road (Faizabad – Rawal Dam)',
-    city: 'Islamabad',
-    forwardLabel: 'Faizabad -> Rawal Dam Chowk',
-    reverseLabel: 'Rawal Dam Chowk -> Faizabad',
-    originAddress: 'Faizabad Interchange, Islamabad, Pakistan',
-    destinationAddress: 'Rawal Lake View Park, Murree Road, Islamabad, Pakistan',
-    alternate: 'Srinagar Highway -> 7th Avenue or Park Road / Garden Avenue bypass',
-    keywords: ['murree road', 'faizabad', 'rawal chowk', 'rawal dam', 'shakarparian', 'sports complex'],
-  },
-  {
-    id: 'club-road',
-    name: 'Club Road',
-    city: 'Islamabad',
-    forwardLabel: 'Rawal Dam Chowk -> Serena / Kashmir Chowk',
-    reverseLabel: 'Serena / Kashmir Chowk -> Rawal Dam Chowk',
-    originAddress: 'Rawal Lake View Park, Murree Road, Islamabad, Pakistan',
-    destinationAddress: 'Serena Hotel, Club Road, Islamabad, Pakistan',
-    alternate: 'Park Road -> Chak Shahzad link or 7th Avenue -> Margalla Road',
-    keywords: ['club road', 'rawal dam chowk', 'kashmir chowk', 'sports complex', 'aabpara'],
-  },
-  {
-    id: 'srinagar-highway',
-    name: 'Srinagar Highway',
-    city: 'Islamabad',
-    forwardLabel: 'Serena Chowk -> Sector G-13 / Motorway',
-    reverseLabel: 'Sector G-13 / Motorway -> Serena Chowk',
-    originAddress: 'Serena Chowk, Srinagar Highway, Islamabad, Pakistan',
-    destinationAddress: 'Sector G-13, Srinagar Highway, Islamabad, Pakistan',
-    alternate: 'Margalla Road (north) or IJP Road / Service Road South (G-10/G-11)',
-    keywords: ['srinagar highway', 'kashmir highway', 'serena chowk', 'zero point', 'g-11', 'g-13', 'chungi 26', '26 number'],
-  },
-  {
-    id: '9th-avenue',
-    name: '9th Avenue',
-    city: 'Islamabad',
-    forwardLabel: 'Sector F-8 / Jinnah Ave -> IJP Road',
-    reverseLabel: 'IJP Road -> Sector F-8 / Jinnah Ave',
-    originAddress: '9th Avenue and Jinnah Avenue, Sector F-8, Islamabad, Pakistan',
-    destinationAddress: '9th Avenue and IJP Road, Islamabad, Pakistan',
-    alternate: '10th Avenue / Sector G-9-G-10 service roads or 7th Avenue',
-    keywords: ['9th avenue', 'ninth avenue', 'agha shahi avenue', 'ijp road', 'faqir aipee', 'peshawar mor'],
-  },
-  {
-    id: 'jinnah-avenue',
-    name: 'Jinnah Avenue',
-    city: 'Islamabad',
-    forwardLabel: 'F-8 / F-10 Markaz -> D-Chowk / Blue Area',
-    reverseLabel: 'D-Chowk / Blue Area -> F-8 / F-10 Markaz',
-    originAddress: 'F-10 Markaz, Jinnah Avenue, Islamabad, Pakistan',
-    destinationAddress: 'D-Chowk, Jinnah Avenue, Islamabad, Pakistan',
-    alternate: 'Margalla Road (parallel north) or Nazim-ud-Din Road / Ibn-e-Sina Road',
-    keywords: ['jinnah avenue', 'blue area', 'd-chowk', 'd chowk', 'centaurus', 'red zone', 'express chowk', 'nadra chowk', 'constitution avenue'],
+    id: 'loop-2-rwp-srinagar-9th',
+    name: 'Loop 2 · Old Airport Rd <-> Rawal Rd <-> Murree Rd (RWP) <-> 9th Ave <-> Srinagar Hwy',
+    origin: {
+      label: 'Chaklala Scheme 3 (Old Airport Rd)',
+      address: 'Chaklala Scheme 3, Old Airport Road, Rawalpindi, Pakistan',
+    },
+    stops: [
+      { label: 'Koral Chowk (Old Airport Rd East)', latLng: { lat: 33.6048, lng: 73.1280 }, heading: 75 },
+      { label: 'Rawal Road Turn (Amma Chowk)', latLng: { lat: 33.5978, lng: 73.0846 } },
+      { label: 'Chandni Chowk (Murree Rd)', latLng: { lat: 33.6279, lng: 73.0703 }, heading: 340 },
+      { label: 'Committee Chowk (Murree Rd)', latLng: { lat: 33.6123, lng: 73.0662 }, heading: 200 },
+      { label: 'Faizabad (Murree Rd Northbound)', latLng: { lat: 33.6570, lng: 73.0815 }, heading: 30 },
+      { label: '9th Avenue & IJP Road (Northbound)', latLng: { lat: 33.6525, lng: 73.0391 }, heading: 358 },
+      { label: '9th Avenue & Jinnah Ave (F-8)', latLng: { lat: 33.7025, lng: 73.0391 }, heading: 358 },
+      { label: 'Sector G-13 (Srinagar Hwy West)', latLng: { lat: 33.6425, lng: 72.9635 }, heading: 240 },
+      { label: 'Zero Point / Peshawar Mor (Eastbound)', latLng: { lat: 33.6868, lng: 73.0445 }, heading: 62 },
+      { label: '9th Avenue & IJP Road (Southbound)', latLng: { lat: 33.6525, lng: 73.0389 }, heading: 178 },
+      { label: 'Chandni Chowk (Southbound)', latLng: { lat: 33.6279, lng: 73.0703 }, heading: 200 },
+    ],
+    destination: {
+      label: 'Rawal Road Turn (Amma Chowk)',
+      latLng: { lat: 33.5978, lng: 73.0846 },
+    },
+    legs: [
+      {
+        id: 'loop2-old-airport-east',
+        corridorId: 'old-airport-road',
+        corridorName: 'Old Airport Road',
+        segmentName: 'Chaklala Scheme III -> Koral Chowk',
+        alternate: 'Use Airport Link Road or Gulzar-e-Quaid service lane',
+      },
+      {
+        id: 'loop2-old-airport-west',
+        corridorId: 'old-airport-road',
+        corridorName: 'Old Airport Road',
+        segmentName: 'Koral Chowk -> Rawal Road Turn / Chaklala',
+        alternate: 'Use Islamabad Expressway -> Faizabad -> Murree Rd',
+      },
+      {
+        id: 'loop2-rawal-north',
+        corridorId: 'rawal-road',
+        corridorName: 'Rawal Road',
+        segmentName: 'Old Airport Rd Turn -> Chandni Chowk',
+        alternate: 'Use Murree Road via Marrir Chowk / Committee Chowk',
+      },
+      {
+        id: 'loop2-murree-rwp-south',
+        corridorId: 'murree-road',
+        corridorName: 'Murree Road (Rawalpindi)',
+        segmentName: 'Chandni Chowk -> Committee Chowk',
+        alternate: 'Use Rawal Road or Tipu Road -> Liaquat Bagh',
+      },
+      {
+        id: 'loop2-murree-rwp-north',
+        corridorId: 'murree-road',
+        corridorName: 'Murree Road (Rawalpindi)',
+        segmentName: 'Committee Chowk -> Chandni Chowk -> Faizabad',
+        alternate: 'Use Rawal Road, Saidpur Road, or IJP Road bypass',
+      },
+      {
+        id: 'loop2-ijp-approach',
+        corridorId: '9th-avenue',
+        corridorName: '9th Avenue',
+        segmentName: 'Faizabad -> IJP Road -> 9th Avenue',
+        alternate: 'Use Srinagar Highway -> Zero Point -> 9th Avenue',
+      },
+      {
+        id: 'loop2-9th-north',
+        corridorId: '9th-avenue',
+        corridorName: '9th Avenue',
+        segmentName: '9th Ave & IJP Rd -> Sector F-8 / Jinnah Ave',
+        alternate: 'Use 10th Avenue (G-9/G-10) or 7th Avenue',
+      },
+      {
+        id: 'loop2-srinagar-west',
+        corridorId: 'srinagar-highway',
+        corridorName: 'Srinagar Highway',
+        segmentName: 'F-8 / Peshawar Mor -> Sector G-13 / Motorway',
+        alternate: 'Use Margalla Road (north) or Sector G-10/G-11 Service Rd',
+      },
+      {
+        id: 'loop2-srinagar-east',
+        corridorId: 'srinagar-highway',
+        corridorName: 'Srinagar Highway',
+        segmentName: 'Sector G-13 -> Peshawar Mor / Zero Point',
+        alternate: 'Use Margalla Road or IJP Road',
+      },
+      {
+        id: 'loop2-9th-south',
+        corridorId: '9th-avenue',
+        corridorName: '9th Avenue',
+        segmentName: 'Peshawar Mor / 9th Ave -> IJP Road',
+        alternate: 'Use 10th Avenue or Srinagar Highway -> Faizabad',
+      },
+      {
+        id: 'loop2-murree-rwp-faizabad-chandni',
+        corridorId: 'murree-road',
+        corridorName: 'Murree Road (Rawalpindi)',
+        segmentName: 'IJP / Faizabad -> Chandni Chowk',
+        alternate: 'Use Islamabad Expressway -> Koral -> Old Airport Rd',
+      },
+      {
+        id: 'loop2-rawal-south',
+        corridorId: 'rawal-road',
+        corridorName: 'Rawal Road',
+        segmentName: 'Chandni Chowk -> Old Airport Rd Turn',
+        alternate: 'Use Murree Road -> Marrir Chowk -> Tipu Road',
+      },
+    ],
   },
 ];
+
+const VALID_LEG_KEYS = new Set(CHECKPOINT_LOOPS.flatMap((l) => l.legs.map((leg) => leg.id)));
 
 function validatePublicHttpsUrl(rawUrl) {
   try {
@@ -237,46 +372,46 @@ function parseSeconds(str) {
 }
 
 /**
- * Pakistan Commute Peak-Slot Scheduler (UTC+5 / PKT) for Accurate Real-Time Google Routes Probing:
- * - Why per-corridor calls instead of 1 giant 25-waypoint chain:
- *   Chaining 10 corridors into a single 3-hour trip pushes later legs hours into the future, causing
- *   Google Routes API to fall back to free-flow `staticDuration` (+0%) instead of live traffic.
- * - Probing each of the 10 corridors individually (`origin -> dest -> origin`) measures BOTH directions
- *   at `t = NOW` with real live traffic (`10` calls per scan).
- * - Quota Math (100% inside Google Maps Routes Pro 5,000 FREE calls/month cap):
- *   15 active commute slots/day × 10 calls/slot × 31 days = 4,650 calls/month (< 5,000 free cap):
- *     Morning Rush (7): 07:45, 08:00, 08:15, 08:30, 08:45, 09:00, 09:30 PKT
- *     Evening Rush (8): 17:00, 17:30, 17:45, 18:00, 18:15, 18:30, 19:00, 19:30 PKT
- *   Manual/forced triggers (`FORCE_GOOGLE_PROBE=true`) bypass the schedule anytime.
+ * 2-Loop Checkpoint Scheduler (UTC+5 / PKT):
+ *  - Active Google Routes window: 07:00 AM to 12:00 AM (Midnight) PKT every 15 minutes
+ *    (69 slots/day × 2 API calls = 138 calls/day <= 4,278 calls/month < 5,000 free cap).
+ *  - Nighttime quiet hours (00:15 AM - 06:45 AM PKT): Google Routes pauses to preserve free quota
+ *    while @shaheryarhassan X monitoring keeps running 24/7.
+ *  - Override anytime with `FORCE_GOOGLE_PROBE=true`.
  */
-const PKT_GOOGLE_SLOTS = new Set([
-  '07:45', '08:00', '08:15', '08:30', '08:45', '09:00', '09:30',
-  '17:00', '17:30', '17:45', '18:00', '18:15', '18:30', '19:00', '19:30',
-]);
-
 function getRoundedPktSlot(nowMs = Date.now()) {
   const pktDate = new Date(nowMs + 5 * 3600 * 1000);
   const totalMin = pktDate.getUTCHours() * 60 + pktDate.getUTCMinutes();
   const roundedMin = Math.round(totalMin / 15) * 15;
   const wrapped = ((roundedMin % 1440) + 1440) % 1440;
-  const hh = String(Math.floor(wrapped / 60)).padStart(2, '0');
+  const hhNum = Math.floor(wrapped / 60);
+  const hh = String(hhNum).padStart(2, '0');
   const mm = String(wrapped % 60).padStart(2, '0');
   const yyyy = pktDate.getUTCFullYear();
   const mo = String(pktDate.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(pktDate.getUTCDate()).padStart(2, '0');
-  return { slotTime: `${hh}:${mm}`, slotKey: `${yyyy}-${mo}-${dd} ${hh}:${mm}` };
+  return {
+    hhNum,
+    slotTime: `${hh}:${mm}`,
+    slotKey: `${yyyy}-${mo}-${dd} ${hh}:${mm}`,
+  };
+}
+
+function isWithinPktDaytimeWindow(hhNum, slotTime) {
+  // 07:00 through 23:45 plus 00:00 midnight boundary = 69 15-min slots/day
+  return slotTime === '00:00' || (hhNum >= 7 && hhNum <= 23);
 }
 
 function shouldRunGoogleProbe(state) {
   if (!GOOGLE_MAPS_API_KEY) return { run: false, reason: 'GOOGLE_MAPS_API_KEY missing', slotKey: '' };
-  const { slotTime, slotKey } = getRoundedPktSlot();
+  const { hhNum, slotTime, slotKey } = getRoundedPktSlot();
   if (FORCE_GOOGLE_PROBE) {
     return { run: true, reason: `FORCE_GOOGLE_PROBE=true (${slotTime} PKT)`, slotKey };
   }
-  if (!PKT_GOOGLE_SLOTS.has(slotTime)) {
+  if (!isWithinPktDaytimeWindow(hhNum, slotTime)) {
     return {
       run: false,
-      reason: `Outside PKT peak Google slots (current rounded PKT: ${slotTime}; active slots: ${[...PKT_GOOGLE_SLOTS].join(', ')})`,
+      reason: `Overnight quiet window (${slotTime} PKT; Google probes run 07:00 AM - 12:00 AM PKT)`,
       slotKey,
     };
   }
@@ -287,11 +422,26 @@ function shouldRunGoogleProbe(state) {
       slotKey,
     };
   }
-  return { run: true, reason: `PKT peak slot ${slotTime} matched`, slotKey };
+  return { run: true, reason: `PKT 07:00-00:00 slot ${slotTime} matched`, slotKey };
 }
 
-function recordGoogleLegMetric(corridor, dirKey, dirLabel, leg, legMetrics, findings) {
-  if (!leg) return;
+function buildGoogleWaypoint(stop, isIntermediate = false) {
+  const wp = stop.latLng
+    ? {
+        location: {
+          latLng: { latitude: stop.latLng.lat, longitude: stop.latLng.lng },
+          ...(typeof stop.heading === 'number' ? { heading: stop.heading } : {}),
+        },
+      }
+    : { address: stop.address };
+  if (isIntermediate) {
+    wp.vehicleStopover = true;
+  }
+  return wp;
+}
+
+function recordGoogleLegMetric(spec, leg, legMetrics) {
+  if (!leg || !spec) return;
   const liveSec = parseSeconds(leg.duration);
   const staticSec = parseSeconds(leg.staticDuration);
   if (!liveSec || !staticSec || staticSec <= 0) return;
@@ -303,14 +453,14 @@ function recordGoogleLegMetric(corridor, dirKey, dirLabel, leg, legMetrics, find
   const staticMin = Math.max(1, Math.round(staticSec / 60));
 
   console.log(
-    `[Google Routes] ${corridor.name} [${dirLabel}]: ${liveMin}m live vs ${staticMin}m normal (+${delayPct}% / +${delayMin}m)`
+    `[Google Routes] ${spec.corridorName} [${spec.segmentName}]: ${liveMin}m live vs ${staticMin}m normal (+${delayPct}% / +${delayMin}m)`
   );
 
-  legMetrics[dirKey] = {
-    key: dirKey,
-    corridorId: corridor.id,
-    corridorName: corridor.name,
-    directionLabel: dirLabel,
+  legMetrics[spec.id] = {
+    key: spec.id,
+    corridorId: spec.corridorId,
+    corridorName: spec.corridorName,
+    directionLabel: spec.segmentName,
     delayPct,
     delaySec,
     delayMin,
@@ -318,41 +468,26 @@ function recordGoogleLegMetric(corridor, dirKey, dirLabel, leg, legMetrics, find
     baseMin: staticMin,
     closed: false,
     source: 'Google Routes',
-    alternate: corridor.alternate,
+    alternate: spec.alternate,
   };
-
-  if (isDelayExceeded(delayPct, delaySec)) {
-    findings.push({
-      key: dirKey,
-      corridor: `${corridor.name} (${dirLabel})`,
-      urgent: delayPct >= 35 || delaySec >= 10 * 60,
-      severity:
-        delayPct >= 50 || delaySec >= 15 * 60
-          ? 'SEVERE DELAY / BLOCKED'
-          : delayPct >= 20 || delaySec >= 6 * 60
-            ? 'HEAVY TRAFFIC'
-            : 'MODERATE DELAY',
-      detail: `${liveMin} min live (normal ${staticMin} min, +${delayPct}% / +${delayMin} min delay via Google). Alt: ${corridor.alternate}`,
-    });
-  }
 }
 
-async function probeGoogleRoutesBidirectional(state) {
+async function probeGoogleCheckpointLoops(state) {
   const decision = shouldRunGoogleProbe(state);
   if (!decision.run) {
     console.log(`[Google Routes] Skipped (${decision.reason}). @shaheryarhassan X monitor still running.`);
-    return { findings: [], legMetrics: {}, skipped: true };
+    return { legMetrics: {}, skipped: true };
   }
 
-  const findings = [];
   const legMetrics = {};
+  const totalLegs = CHECKPOINT_LOOPS.reduce((acc, l) => acc + l.legs.length, 0);
 
   console.log(
-    `[Google Routes] Running independent per-corridor real-time probes (${CORRIDORS.length} calls for ${CORRIDORS.length * 2} legs at t=NOW; reason: ${decision.reason})`
+    `[Google Routes] Running ${CHECKPOINT_LOOPS.length}-Loop Checkpoint Probe (${CHECKPOINT_LOOPS.length} API calls covering ${totalLegs} segments; reason: ${decision.reason})`
   );
 
   const probeResults = await Promise.all(
-    CORRIDORS.map(async (corridor) => {
+    CHECKPOINT_LOOPS.map(async (loop) => {
       try {
         const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
           method: 'POST',
@@ -360,36 +495,31 @@ async function probeGoogleRoutesBidirectional(state) {
             'Content-Type': 'application/json',
             'X-Goog-Api-Key': GOOGLE_MAPS_API_KEY,
             'X-Goog-FieldMask':
-              'routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters',
+              'routes.duration,routes.staticDuration,routes.distanceMeters,routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters',
           },
           body: JSON.stringify({
-            origin: { address: corridor.originAddress },
-            intermediates: [
-              {
-                address: corridor.destinationAddress,
-                vehicleStopover: true,
-              },
-            ],
-            destination: { address: corridor.originAddress },
+            origin: buildGoogleWaypoint(loop.origin, false),
+            intermediates: loop.stops.map((s) => buildGoogleWaypoint(s, true)),
+            destination: buildGoogleWaypoint(loop.destination, false),
             travelMode: 'DRIVE',
             routingPreference: 'TRAFFIC_AWARE',
             languageCode: 'en-US',
             regionCode: 'PK',
             units: 'METRIC',
           }),
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(15000),
         });
 
         const data = await res.json();
         if (!res.ok) {
           console.warn(
-            `[Google Routes] HTTP ${res.status} on ${corridor.name}: ${data?.error?.message || 'request failed'}`
+            `[Google Routes] HTTP ${res.status} on ${loop.name}: ${data?.error?.message || 'request failed'}`
           );
           return null;
         }
-        return { corridor, route: data.routes?.[0] || null };
+        return { loop, route: data.routes?.[0] || null };
       } catch (err) {
-        console.warn(`[Google Routes] Error on ${corridor.name}:`, err.message);
+        console.warn(`[Google Routes] Error on ${loop.name}:`, err.message);
         return null;
       }
     })
@@ -399,15 +529,16 @@ async function probeGoogleRoutesBidirectional(state) {
   for (const item of probeResults) {
     if (!item) continue;
     anySuccess = true;
-    const { corridor, route } = item;
+    const { loop, route } = item;
     const legs = route?.legs || [];
     if (!route || legs.length === 0) {
-      const key = `${corridor.id}::forward`;
+      const firstLeg = loop.legs[0];
+      const key = loop.id;
       legMetrics[key] = {
         key,
-        corridorId: corridor.id,
-        corridorName: corridor.name,
-        directionLabel: 'Both Directions',
+        corridorId: firstLeg?.corridorId || loop.id,
+        corridorName: loop.name,
+        directionLabel: 'Entire Loop Unavailable',
         delayPct: 100,
         delaySec: 1800,
         delayMin: 30,
@@ -415,41 +546,27 @@ async function probeGoogleRoutesBidirectional(state) {
         baseMin: 0,
         closed: true,
         source: 'Google Routes',
-        alternate: corridor.alternate,
+        alternate: firstLeg?.alternate || 'Use alternate Twin Cities links',
       };
-      findings.push({
-        key,
-        corridor: `${corridor.name} (Both Directions)`,
-        urgent: true,
-        severity: 'POSSIBLE CLOSURE',
-        detail: `No drivable route returned. Alt: ${corridor.alternate}`,
-      });
       continue;
     }
 
-    recordGoogleLegMetric(
-      corridor,
-      `${corridor.id}::forward`,
-      corridor.forwardLabel,
-      legs[0],
-      legMetrics,
-      findings
+    const totalLiveMin = Math.round((parseSeconds(route.duration) || 0) / 60);
+    const totalNormMin = Math.round((parseSeconds(route.staticDuration) || 0) / 60);
+    console.log(
+      `[Google Routes] ${loop.name} total: ${totalLiveMin}m live vs ${totalNormMin}m normal across ${legs.length} segments`
     );
-    recordGoogleLegMetric(
-      corridor,
-      `${corridor.id}::reverse`,
-      corridor.reverseLabel,
-      legs[1],
-      legMetrics,
-      findings
-    );
+
+    for (let i = 0; i < Math.min(legs.length, loop.legs.length); i++) {
+      recordGoogleLegMetric(loop.legs[i], legs[i], legMetrics);
+    }
   }
 
   if (anySuccess && decision.slotKey) {
     state.lastGoogleProbeSlot = decision.slotKey;
   }
 
-  return { findings, legMetrics, skipped: false };
+  return { legMetrics, skipped: false };
 }
 
 /**
@@ -821,11 +938,12 @@ async function publishNtfy({ title, message, priority = 4, tags = ['rotating_lig
 
 async function main() {
   const ruleText = formatThresholdRule();
+  const totalSegments = CHECKPOINT_LOOPS.reduce((acc, l) => acc + l.legs.length, 0);
   console.log(
-    `=== Twin Cities 24/7 Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
+    `=== Twin Cities 2-Loop Checkpoint Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
   );
   console.log(
-    `Sources active: Google Maps Routes PKT Peak-Slot Per-Corridor (${GOOGLE_MAPS_API_KEY ? `ON — t=NOW probes across ${CORRIDORS.length} corridors (${CORRIDORS.length * 2} legs), ${PKT_GOOGLE_SLOTS.size} PKT rush slots/day <= 4,650/mo < 5,000 free cap` : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (24/7 ON) | Active Alert Rule: ${ruleText} (separate per-route notifications)`
+    `Sources active: Google Maps Routes 2-Loop Checkpoints (${GOOGLE_MAPS_API_KEY ? `ON — ${CHECKPOINT_LOOPS.length} calls/run across ${totalSegments} segments, 07:00 AM - 12:00 AM PKT at 15m interval <= 4,278/mo < 5,000 free cap` : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (24/7 ON) | Active Alert Rule: ${ruleText} (separate per-segment notifications)`
   );
 
   const prev = loadState();
@@ -835,8 +953,8 @@ async function main() {
 
   if (SEND_TEST) {
     await publishNtfy({
-      title: 'Twin Cities Traffic & @shaheryarhassan X Watch — Active',
-      message: `Test alert from your standalone GitHub Actions monitor (24/7 @shaheryarhassan X updates + PKT Peak-Slot Per-Corridor Google Maps Routes at t=NOW across all ${CORRIDORS.length} Rawalpindi/Islamabad corridors in both directions with rule [${ruleText}] & separate per-route ntfy notifications).`,
+      title: 'Twin Cities 2-Loop Checkpoint & @shaheryarhassan X Watch — Active',
+      message: `Test alert from your standalone GitHub Actions monitor (24/7 @shaheryarhassan X updates + 2-Loop Google Maps Routes across ${totalSegments} checkpoint segments from 07:00 AM to 12:00 AM PKT every 15 mins with rule [${ruleText}] & separate per-segment ntfy notifications).`,
       priority: 3,
       tags: ['white_check_mark', 'car'],
     });
@@ -845,12 +963,19 @@ async function main() {
 
   const [tweetSentCount, googleResult] = await Promise.all([
     processUserTweetsAndNotify(prev, X_TARGET_USER),
-    probeGoogleRoutesBidirectional(prev),
+    probeGoogleCheckpointLoops(prev),
   ]);
 
   const combinedLegMetrics = { ...googleResult.legMetrics };
 
   const activeCongestions = prev.activeCongestions || {};
+  if (!googleResult.skipped) {
+    for (const staleKey of Object.keys(activeCongestions)) {
+      if (!VALID_LEG_KEYS.has(staleKey) && !combinedLegMetrics[staleKey]) {
+        delete activeCongestions[staleKey];
+      }
+    }
+  }
   const newlyOrWorsenedCongested = [];
   const currentlyCongestedAll = [];
   const clearedCongestions = [];
@@ -882,7 +1007,7 @@ async function main() {
         key: legKey,
         corridorName: metric.corridorName,
         directionLabel: metric.directionLabel,
-        corridor: `${metric.corridorName} (${metric.directionLabel})`,
+        corridor: `${metric.corridorName}: ${metric.directionLabel}`,
         urgent: metric.closed || metric.delayPct >= 25 || (metric.delaySec || 0) >= 8 * 60,
         closed: Boolean(metric.closed),
         severity,
@@ -942,7 +1067,7 @@ async function main() {
           key: legKey,
           corridorName: metric.corridorName,
           directionLabel: metric.directionLabel,
-          corridor: `${metric.corridorName} (${metric.directionLabel})`,
+          corridor: `${metric.corridorName}: ${metric.directionLabel}`,
           liveMin: metric.liveMin,
           baseMin: metric.baseMin,
           prevDelayPct: prevRecord.delayPct,
@@ -959,18 +1084,18 @@ async function main() {
 
   prev.activeCongestions = activeCongestions;
 
-  // 1. Send a SEPARATE ntfy notification for each route where congestion has cleared
+  // 1. Send a SEPARATE ntfy notification for each checkpoint segment where congestion has cleared
   for (const c of clearedCongestions) {
     const clearBody = [
       `Route: ${c.corridorName}`,
-      `Direction: ${c.directionLabel}`,
+      `Segment: ${c.directionLabel}`,
       `Status: Congestion Cleared (now +${c.delayPct}% / +${c.delayMin} min; threshold rule: ${ruleText})`,
       `Travel Time: ${c.liveMin} min live vs ${c.baseMin} min normal (down from +${c.prevDelayPct}% / +${c.prevDelayMin} min)`,
       `Source: ${c.source}`,
     ].join('\n');
 
     await publishNtfy({
-      title: `CLEARED: ${c.corridorName} (${c.directionLabel})`,
+      title: `CLEARED: ${c.corridorName}: ${c.directionLabel}`,
       message: clearBody,
       priority: 3,
       tags: ['green_circle', 'car'],
@@ -978,12 +1103,12 @@ async function main() {
     console.log(`[ntfy] Sent separate congestion-cleared alert for ${c.corridor}`);
   }
 
-  // 2. Send a SEPARATE ntfy notification for each route exceeding the active threshold rule
+  // 2. Send a SEPARATE ntfy notification for each checkpoint segment exceeding the active threshold rule
   for (const f of newlyOrWorsenedCongested) {
     const delayLabel = f.closed ? 'ROAD CLOSED' : `+${f.delayPct}% / +${f.delayMin} min`;
     const routeBody = [
       `Route: ${f.corridorName}`,
-      `Direction: ${f.directionLabel}`,
+      `Segment: ${f.directionLabel}`,
       `Status: ${f.severity} (${delayLabel}; rule: ${ruleText})`,
       f.closed
         ? `Condition: No drivable route returned by ${f.source}`
@@ -993,12 +1118,12 @@ async function main() {
     ].join('\n');
 
     await publishNtfy({
-      title: `[${f.severity}] ${f.corridorName} (${delayLabel})`,
+      title: `[${f.severity}] ${f.corridorName}: ${f.directionLabel} (${delayLabel})`,
       message: routeBody,
       priority: f.urgent ? 5 : 4,
       tags: f.urgent ? ['rotating_light', 'no_entry'] : ['warning', 'car'],
     });
-    console.log(`[ntfy] Sent separate route congestion alert for ${f.corridor} (${delayLabel})`);
+    console.log(`[ntfy] Sent separate segment congestion alert for ${f.corridor} (${delayLabel})`);
   }
 
   if (newlyOrWorsenedCongested.length > 0 || clearedCongestions.length > 0) {
@@ -1007,7 +1132,7 @@ async function main() {
 
   saveState(prev);
   console.log(
-    `Run complete: ${newlyOrWorsenedCongested.length} separate route delay alert(s) sent, ${clearedCongestions.length} separate route cleared alert(s) sent, ${tweetSentCount} @${X_TARGET_USER} tweet(s) sent (active congested legs [${ruleText}]: ${currentlyCongestedAll.length}).`
+    `Run complete: ${newlyOrWorsenedCongested.length} separate segment delay alert(s) sent, ${clearedCongestions.length} separate segment cleared alert(s) sent, ${tweetSentCount} @${X_TARGET_USER} tweet(s) sent (active congested segments [${ruleText}]: ${currentlyCongestedAll.length}).`
   );
 }
 

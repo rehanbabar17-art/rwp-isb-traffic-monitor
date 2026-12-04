@@ -256,3 +256,405 @@ export const FOCUS_CORRIDORS: CorridorDefinition[] = [
     focusZoom: 13,
   },
 ];
+
+export interface CheckpointStopSpec {
+  label: string;
+  address?: string;
+  latLng?: { lat: number; lng: number };
+  heading?: number;
+}
+
+export interface CheckpointLegSpec {
+  id: string;
+  corridorId: string;
+  corridorName: string;
+  segmentName: string;
+  directionLabel: string;
+  alternateRoute: string;
+}
+
+export interface CheckpointLoopDefinition {
+  id: string;
+  name: string;
+  description: string;
+  origin: CheckpointStopSpec;
+  stops: CheckpointStopSpec[];
+  destination: CheckpointStopSpec;
+  legs: CheckpointLegSpec[];
+}
+
+export const CHECKPOINT_LOOPS: CheckpointLoopDefinition[] = [
+  {
+    id: 'loop-1-expressway-blue-area',
+    name: 'Loop 1 · Gulberg (Telenor HQ) ↔ Expressway ↔ Club Rd ↔ Blue Area',
+    description:
+      'Breaks Gulberg Avenue, Islamabad Expressway (Gulberg ↔ Koral ↔ Khanna ↔ Faizabad), Murree Rd (ISB), Club Rd, and Blue Area / Jinnah Ave into exact bidirectional choke-point legs.',
+    origin: {
+      label: 'Telenor 345 HQ (Gulberg Greens)',
+      address: '345 Telenor Campus, Gulberg Greens, Islamabad, Pakistan',
+    },
+    stops: [
+      {
+        label: 'Gulberg Interchange (Inbound)',
+        latLng: { lat: 33.5980, lng: 73.1365 },
+        heading: 318,
+      },
+      {
+        label: 'Koral Chowk (Inbound)',
+        latLng: { lat: 33.6095, lng: 73.1288 },
+        heading: 332,
+      },
+      {
+        label: 'Khanna Pul (Inbound)',
+        latLng: { lat: 33.6345, lng: 73.1145 },
+        heading: 315,
+      },
+      {
+        label: 'Faizabad (Murree Rd Northbound)',
+        latLng: { lat: 33.6635, lng: 73.0865 },
+        heading: 35,
+      },
+      {
+        label: 'Rawal Dam Chowk (Northbound)',
+        latLng: { lat: 33.6980, lng: 73.1115 },
+        heading: 10,
+      },
+      {
+        label: 'Serena Hotel (Club Rd)',
+        address: 'Serena Hotel, Club Road, Islamabad, Pakistan',
+      },
+      {
+        label: 'D-Chowk (Blue Area)',
+        address: 'D-Chowk, Jinnah Avenue, Islamabad, Pakistan',
+      },
+      {
+        label: 'The Centaurus (Jinnah Ave / F-8)',
+        latLng: { lat: 33.7078, lng: 73.0498 },
+      },
+      {
+        label: 'Serena Hotel (Return)',
+        address: 'Serena Hotel, Club Road, Islamabad, Pakistan',
+      },
+      {
+        label: 'Rawal Dam Chowk (Southbound)',
+        latLng: { lat: 33.6948, lng: 73.1100 },
+        heading: 225,
+      },
+      {
+        label: 'Faizabad (Expressway Outbound)',
+        latLng: { lat: 33.6510, lng: 73.0920 },
+        heading: 135,
+      },
+      {
+        label: 'Khanna Pul (Outbound)',
+        latLng: { lat: 33.6275, lng: 73.1210 },
+        heading: 150,
+      },
+      {
+        label: 'Koral Chowk (Outbound)',
+        latLng: { lat: 33.6030, lng: 73.1325 },
+        heading: 142,
+      },
+      {
+        label: 'Gulberg Interchange (Outbound)',
+        latLng: { lat: 33.5995, lng: 73.1355 },
+        heading: 140,
+      },
+    ],
+    destination: {
+      label: 'Telenor 345 HQ (Gulberg Greens)',
+      address: '345 Telenor Campus, Gulberg Greens, Islamabad, Pakistan',
+    },
+    legs: [
+      {
+        id: 'loop1-gulberg-ave-in',
+        corridorId: 'gulberg-avenue',
+        corridorName: 'Gulberg Avenue',
+        segmentName: 'Telenor HQ (Gulberg Greens) -> Gulberg Interchange',
+        directionLabel: 'Telenor HQ -> Expressway',
+        alternateRoute: 'Use Koral Service Road or PWD / Naval Anchorage link roads',
+      },
+      {
+        id: 'loop1-hwy-gulberg-koral',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Gulberg Interchange -> Koral Chowk',
+        directionLabel: 'Gulberg -> Koral (Inbound)',
+        alternateRoute: 'Use Koral Service Road or Lehtrar Rd via Tramri',
+      },
+      {
+        id: 'loop1-hwy-koral-khanna',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Koral Chowk -> Khanna Pul',
+        directionLabel: 'Koral -> Khanna Pul (Inbound)',
+        alternateRoute: 'Use Lehtrar Road -> Park Road -> Rawal Chowk bypass',
+      },
+      {
+        id: 'loop1-hwy-khanna-faizabad',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Khanna Pul -> Faizabad Interchange',
+        directionLabel: 'Khanna Pul -> Faizabad (Inbound)',
+        alternateRoute: 'Use Park Road -> Rawal Dam or IJP Road -> 9th Avenue',
+      },
+      {
+        id: 'loop1-murree-isb-in',
+        corridorId: 'murree-road-islamabad',
+        corridorName: 'Murree Road (Faizabad – Rawal Dam)',
+        segmentName: 'Faizabad -> Rawal Dam Chowk',
+        directionLabel: 'Faizabad -> Rawal Dam',
+        alternateRoute: 'Use Srinagar Highway -> 7th Avenue bypass',
+      },
+      {
+        id: 'loop1-club-in',
+        corridorId: 'club-road',
+        corridorName: 'Club Road',
+        segmentName: 'Rawal Dam Chowk -> Serena Hotel',
+        directionLabel: 'Rawal Dam -> Serena',
+        alternateRoute: 'Use 7th Avenue -> Margalla Road or Srinagar Highway',
+      },
+      {
+        id: 'loop1-serena-dchowk',
+        corridorId: 'jinnah-avenue',
+        corridorName: 'Jinnah Avenue',
+        segmentName: 'Serena Hotel -> D-Chowk / Blue Area',
+        directionLabel: 'Serena -> D-Chowk',
+        alternateRoute: 'Use Margalla Road or Khayaban-e-Suharwardy',
+      },
+      {
+        id: 'loop1-jinnah-west',
+        corridorId: 'jinnah-avenue',
+        corridorName: 'Jinnah Avenue',
+        segmentName: 'D-Chowk / Blue Area -> Centaurus / F-8',
+        directionLabel: 'Blue Area -> Centaurus (Westbound)',
+        alternateRoute: 'Use Margalla Road (parallel north) or Nazim-ud-Din Road',
+      },
+      {
+        id: 'loop1-jinnah-east',
+        corridorId: 'jinnah-avenue',
+        corridorName: 'Jinnah Avenue',
+        segmentName: 'Centaurus / Blue Area -> D-Chowk -> Serena Hotel',
+        directionLabel: 'Centaurus -> Serena (Eastbound)',
+        alternateRoute: 'Use Margalla Road or Srinagar Highway via Zero Point',
+      },
+      {
+        id: 'loop1-club-out',
+        corridorId: 'club-road',
+        corridorName: 'Club Road',
+        segmentName: 'Serena Hotel -> Rawal Dam Chowk',
+        directionLabel: 'Serena -> Rawal Dam',
+        alternateRoute: 'Use Srinagar Highway -> Zero Point -> Faizabad',
+      },
+      {
+        id: 'loop1-murree-isb-out',
+        corridorId: 'murree-road-islamabad',
+        corridorName: 'Murree Road (Faizabad – Rawal Dam)',
+        segmentName: 'Rawal Dam Chowk -> Faizabad',
+        directionLabel: 'Rawal Dam -> Faizabad',
+        alternateRoute: 'Use Park Road -> Khanna Pul or Srinagar Hwy -> Zero Point',
+      },
+      {
+        id: 'loop1-hwy-faizabad-khanna',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Faizabad Interchange -> Khanna Pul',
+        directionLabel: 'Faizabad -> Khanna Pul (Outbound)',
+        alternateRoute: 'Use Park Road -> Lehtrar Road or IJP -> Old Airport Rd',
+      },
+      {
+        id: 'loop1-hwy-khanna-koral',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Khanna Pul -> Koral Chowk',
+        directionLabel: 'Khanna Pul -> Koral (Outbound)',
+        alternateRoute: 'Use Airport Link / Chaklala Scheme III service roads',
+      },
+      {
+        id: 'loop1-hwy-koral-gulberg',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Koral Chowk -> Gulberg Interchange',
+        directionLabel: 'Koral -> Gulberg (Outbound)',
+        alternateRoute: 'Use Koral Service Road or PWD link road',
+      },
+      {
+        id: 'loop1-gulberg-ave-out',
+        corridorId: 'gulberg-avenue',
+        corridorName: 'Gulberg Avenue',
+        segmentName: 'Gulberg Interchange -> Telenor HQ (Gulberg Greens)',
+        directionLabel: 'Expressway -> Telenor HQ',
+        alternateRoute: 'Use Koral Service Road / Gulberg back entrance',
+      },
+    ],
+  },
+  {
+    id: 'loop-2-rwp-srinagar-9th',
+    name: 'Loop 2 · Old Airport Rd ↔ Rawal Rd ↔ Murree Rd (RWP) ↔ 9th Ave ↔ Srinagar Hwy',
+    description:
+      'Covers Old Airport Rd, Rawal Rd, Murree Rd (Rawalpindi), 9th Avenue, and Srinagar Highway in both directions.',
+    origin: {
+      label: 'Chaklala Scheme 3 (Old Airport Rd)',
+      address: 'Chaklala Scheme 3, Old Airport Road, Rawalpindi, Pakistan',
+    },
+    stops: [
+      {
+        label: 'Koral Chowk (Old Airport Rd East)',
+        latLng: { lat: 33.6048, lng: 73.1280 },
+        heading: 75,
+      },
+      {
+        label: 'Rawal Road Turn (Amma Chowk)',
+        latLng: { lat: 33.5978, lng: 73.0846 },
+      },
+      {
+        label: 'Chandni Chowk (Murree Rd)',
+        latLng: { lat: 33.6279, lng: 73.0703 },
+        heading: 340,
+      },
+      {
+        label: 'Committee Chowk (Murree Rd)',
+        latLng: { lat: 33.6123, lng: 73.0662 },
+        heading: 200,
+      },
+      {
+        label: 'Faizabad (Murree Rd Northbound)',
+        latLng: { lat: 33.6570, lng: 73.0815 },
+        heading: 30,
+      },
+      {
+        label: '9th Avenue & IJP Road (Northbound)',
+        latLng: { lat: 33.6525, lng: 73.0391 },
+        heading: 358,
+      },
+      {
+        label: '9th Avenue & Jinnah Ave (F-8)',
+        latLng: { lat: 33.7025, lng: 73.0391 },
+        heading: 358,
+      },
+      {
+        label: 'Sector G-13 (Srinagar Hwy West)',
+        latLng: { lat: 33.6425, lng: 72.9635 },
+        heading: 240,
+      },
+      {
+        label: 'Zero Point / Peshawar Mor (Eastbound)',
+        latLng: { lat: 33.6868, lng: 73.0445 },
+        heading: 62,
+      },
+      {
+        label: '9th Avenue & IJP Road (Southbound)',
+        latLng: { lat: 33.6525, lng: 73.0389 },
+        heading: 178,
+      },
+      {
+        label: 'Chandni Chowk (Southbound)',
+        latLng: { lat: 33.6279, lng: 73.0703 },
+        heading: 200,
+      },
+    ],
+    destination: {
+      label: 'Rawal Road Turn (Amma Chowk)',
+      latLng: { lat: 33.5978, lng: 73.0846 },
+    },
+    legs: [
+      {
+        id: 'loop2-old-airport-east',
+        corridorId: 'old-airport-road',
+        corridorName: 'Old Airport Road',
+        segmentName: 'Chaklala Scheme III -> Koral Chowk',
+        directionLabel: 'Chaklala -> Koral (Eastbound)',
+        alternateRoute: 'Use Airport Link Road or Gulzar-e-Quaid service lane',
+      },
+      {
+        id: 'loop2-old-airport-west',
+        corridorId: 'old-airport-road',
+        corridorName: 'Old Airport Road',
+        segmentName: 'Koral Chowk -> Rawal Road Turn / Chaklala',
+        directionLabel: 'Koral -> Chaklala (Westbound)',
+        alternateRoute: 'Use Islamabad Expressway -> Faizabad -> Murree Rd',
+      },
+      {
+        id: 'loop2-rawal-north',
+        corridorId: 'rawal-road',
+        corridorName: 'Rawal Road',
+        segmentName: 'Old Airport Rd Turn -> Chandni Chowk',
+        directionLabel: 'Old Airport -> Chandni Chowk (Northbound)',
+        alternateRoute: 'Use Murree Road via Marrir Chowk / Committee Chowk',
+      },
+      {
+        id: 'loop2-murree-rwp-south',
+        corridorId: 'murree-road',
+        corridorName: 'Murree Road (Rawalpindi)',
+        segmentName: 'Chandni Chowk -> Committee Chowk',
+        directionLabel: 'Chandni Chowk -> Committee Chowk (Southbound)',
+        alternateRoute: 'Use Rawal Road or Tipu Road -> Liaquat Bagh',
+      },
+      {
+        id: 'loop2-murree-rwp-north',
+        corridorId: 'murree-road',
+        corridorName: 'Murree Road (Rawalpindi)',
+        segmentName: 'Committee Chowk -> Chandni Chowk -> Faizabad',
+        directionLabel: 'Committee Chowk -> Faizabad (Northbound)',
+        alternateRoute: 'Use Rawal Road, Saidpur Road, or IJP Road bypass',
+      },
+      {
+        id: 'loop2-ijp-approach',
+        corridorId: '9th-avenue',
+        corridorName: '9th Avenue',
+        segmentName: 'Faizabad -> IJP Road -> 9th Avenue',
+        directionLabel: 'Faizabad -> 9th Ave / IJP',
+        alternateRoute: 'Use Srinagar Highway -> Zero Point -> 9th Avenue',
+      },
+      {
+        id: 'loop2-9th-north',
+        corridorId: '9th-avenue',
+        corridorName: '9th Avenue',
+        segmentName: '9th Ave & IJP Rd -> Sector F-8 / Jinnah Ave',
+        directionLabel: 'IJP -> F-8 (Northbound)',
+        alternateRoute: 'Use 10th Avenue (G-9/G-10) or 7th Avenue',
+      },
+      {
+        id: 'loop2-srinagar-west',
+        corridorId: 'srinagar-highway',
+        corridorName: 'Srinagar Highway',
+        segmentName: 'F-8 / Peshawar Mor -> Sector G-13 / Motorway',
+        directionLabel: 'F-8 -> G-13 (Westbound)',
+        alternateRoute: 'Use Margalla Road (north) or Sector G-10/G-11 Service Rd',
+      },
+      {
+        id: 'loop2-srinagar-east',
+        corridorId: 'srinagar-highway',
+        corridorName: 'Srinagar Highway',
+        segmentName: 'Sector G-13 -> Peshawar Mor / Zero Point',
+        directionLabel: 'G-13 -> Zero Point (Eastbound)',
+        alternateRoute: 'Use Margalla Road or IJP Road',
+      },
+      {
+        id: 'loop2-9th-south',
+        corridorId: '9th-avenue',
+        corridorName: '9th Avenue',
+        segmentName: 'Peshawar Mor / 9th Ave -> IJP Road',
+        directionLabel: 'F-8/G-9 -> IJP (Southbound)',
+        alternateRoute: 'Use 10th Avenue or Srinagar Highway -> Faizabad',
+      },
+      {
+        id: 'loop2-murree-rwp-faizabad-chandni',
+        corridorId: 'murree-road',
+        corridorName: 'Murree Road (Rawalpindi)',
+        segmentName: 'IJP / Faizabad -> Chandni Chowk',
+        directionLabel: 'Faizabad -> Chandni Chowk (Southbound)',
+        alternateRoute: 'Use Islamabad Expressway -> Koral -> Old Airport Rd',
+      },
+      {
+        id: 'loop2-rawal-south',
+        corridorId: 'rawal-road',
+        corridorName: 'Rawal Road',
+        segmentName: 'Chandni Chowk -> Old Airport Rd Turn',
+        directionLabel: 'Chandni Chowk -> Old Airport (Southbound)',
+        alternateRoute: 'Use Murree Road -> Marrir Chowk -> Tipu Road',
+      },
+    ],
+  },
+];
+
