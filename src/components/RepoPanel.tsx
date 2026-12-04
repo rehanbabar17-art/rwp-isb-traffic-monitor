@@ -107,7 +107,7 @@ export function RepoPanel({
       name: 'GOOGLE_MAPS_API_KEY',
       required: 'Configured Secret',
       purpose:
-        `Enables 24/7 single-call batched Google Maps Routes API v2 traffic checks across all ${FOCUS_CORRIDORS.length} corridors (${FOCUS_CORRIDORS.length * 2} directional legs).`,
+        `Runs independent t=NOW Google Maps Routes API v2 bidirectional checks across all ${FOCUS_CORRIDORS.length} corridors (${FOCUS_CORRIDORS.length * 2} legs) during 15 PKT peak commute slots/day (<=4,650 calls/mo < 5,000 free cap).`,
     },
     {
       name: 'DELAY_THRESHOLD_PCT',
@@ -494,9 +494,10 @@ export function RepoPanel({
             */15 * * * *
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Executes every 15 minutes 24/7 via{' '}
-            <span className="font-mono">.github/workflows/traffic-monitor.yml</span> using 1 batched
-            Google Maps Routes API call per run (2,880 calls/mo &lt; 5,000 free cap).
+            Executes every 15 minutes 24/7 for{' '}
+            <span className="font-mono">@shaheryarhassan</span> X alerts, plus 15 PKT peak-slot
+            independent <span className="font-mono">t=NOW</span> Google Routes probes per corridor
+            (&le;4,650 calls/mo &lt; 5,000 free cap).
           </p>
         </div>
 

@@ -3,25 +3,22 @@
  * Twin Cities Traffic Monitor (Rawalpindi & Islamabad) — Bidirectional & Free-Tier Optimized
  *
  * 100% standalone Node.js 22 script — ZERO npm dependencies and ZERO dependency on Google AI Studio.
- * Designed to run automatically on GitHub Actions every 15 minutes or locally via `node scripts/monitor.mjs`.
+ * Designed to run automatically on GitHub Actions every 15 minutes (`* / 15 * * * *`) or locally via `node scripts/monitor.mjs`.
  *
- * Bidirectional Coverage (Both Carriageways on all 8 Corridors):
+ * Bidirectional Coverage (Both Carriageways on all 10 Corridors = 20 Legs):
  *  - Evaluates BOTH directions (Inbound & Outbound) on every road so directional VIP blocks,
- *    checkpoint bottlenecks (e.g. Faizabad -> Koral vs Koral -> Faizabad), and one-way container
+ *    checkpoint bottlenecks (e.g. Gulberg -> Faizabad vs Faizabad -> Gulberg), and one-way
  *    closures are never missed.
  *
- * Free-Tier Optimization (Option 2 + Hybrid):
- *  1. Open Pakistan RSS & Advisory Feeds (Google News PK for CAOTG / ITP / CTP / Twin Cities,
- *     Dawn, Geo News, Express Tribune + CUSTOM_RSS_FEEDS): Runs 24/7 every 15 mins (100% free).
- *  2. TomTom Traffic Flow & Incidents API (set TOMTOM_API_KEY): Checks both carriageways on all 8
- *     corridors + Twin Cities incident bounding box every 15 mins 24/7 (~1,632 req/day, safely inside
- *     TomTom's 2,500 free req/day limit).
- *  3. Google Maps Routes API v2 (set GOOGLE_MAPS_API_KEY):
- *     - Uses `TRAFFIC_AWARE` (Pro tier: 5,000 free calls/month instead of 1,000).
- *     - Automatically runs during Pakistan active commute windows (07:30–11:30 & 16:00–20:00 PKT,
- *       every 30 minutes -> 16 runs/day × 8 bidirectional probes = 128 calls/day ≈ 3,840 calls/month),
- *       staying 100% inside the 5,000/month Google Maps free tier while checking both directions!
- *     - Override anytime with `FORCE_GOOGLE_PROBE=true` to force an immediate Google Routes probe.
+ * Free-Tier & Accuracy Optimization:
+ *  1. x-tweet-fetcher (@shaheryarhassan X monitor via Nitter + Snapshot + FxTwitter):
+ *     Runs 24/7 every 15 minutes (100% free, zero API keys).
+ *  2. Google Maps Routes API v2 (set GOOGLE_MAPS_API_KEY):
+ *     - Probes each of the 10 corridors independently (`origin -> dest -> origin`) at t = NOW
+ *       so later corridors never suffer chained multi-hour future-time decay back to staticDuration.
+ *     - Scheduled across 15 PKT peak commute slots/day (07:45–09:30 & 17:00–19:30 PKT):
+ *       15 slots/day × 10 calls = 150 calls/day (~4,500–4,650 calls/mo < 5,000 free Pro cap).
+ *     - Override anytime with `FORCE_GOOGLE_PROBE=true` to probe Google Routes immediately.
  */
 
 import fs from 'node:fs';
@@ -105,8 +102,6 @@ const CORRIDORS = [
     city: 'Rawalpindi',
     forwardLabel: 'Chaklala Scheme III -> Koral Chowk',
     reverseLabel: 'Koral Chowk -> Chaklala Scheme III',
-    originCoords: { lat: 33.5978, lng: 73.0846 },
-    destinationCoords: { lat: 33.6114, lng: 73.1337 },
     originAddress: 'Chaklala Scheme 3, Old Airport Road, Rawalpindi, Pakistan',
     destinationAddress: 'Koral Chowk, Islamabad Expressway, Islamabad, Pakistan',
     alternate: 'Chaklala Cantt inner link via Airport Link Road or Gulzar-e-Quaid service lane',
@@ -118,8 +113,6 @@ const CORRIDORS = [
     city: 'Rawalpindi',
     forwardLabel: 'Old Airport Rd Turn -> Chandni Chowk (Murree Rd)',
     reverseLabel: 'Chandni Chowk (Murree Rd) -> Old Airport Rd Turn',
-    originCoords: { lat: 33.5978, lng: 73.0846 },
-    destinationCoords: { lat: 33.6285, lng: 73.0725 },
     originAddress: 'Rawal Road Turn, Old Airport Road, Rawalpindi, Pakistan',
     destinationAddress: 'Chandni Chowk, Rawal Road and Murree Road, Rawalpindi, Pakistan',
     alternate: 'Murree Road via Marrir Chowk / Committee Chowk or Tipu Road',
@@ -131,8 +124,6 @@ const CORRIDORS = [
     city: 'Islamabad',
     forwardLabel: 'Gulberg Greens -> Expressway Interchange',
     reverseLabel: 'Expressway Interchange -> Gulberg Greens',
-    originCoords: { lat: 33.5889, lng: 73.1674 },
-    destinationCoords: { lat: 33.6085, lng: 73.1449 },
     originAddress: 'Gulberg Greens, Islamabad, Pakistan',
     destinationAddress: 'Gulberg Interchange, Islamabad Expressway, Islamabad, Pakistan',
     alternate: 'Koral Service Road or PWD / Naval Anchorage link roads',
@@ -142,14 +133,12 @@ const CORRIDORS = [
     id: 'islamabad-highway',
     name: 'Islamabad Highway',
     city: 'Twin Cities',
-    forwardLabel: 'Faizabad -> Koral Chowk',
-    reverseLabel: 'Koral Chowk -> Faizabad',
-    originCoords: { lat: 33.6632, lng: 73.0842 },
-    destinationCoords: { lat: 33.6114, lng: 73.1337 },
-    originAddress: 'Faizabad Interchange, Islamabad, Pakistan',
-    destinationAddress: 'Koral Chowk, Islamabad Expressway, Islamabad, Pakistan',
+    forwardLabel: 'Gulberg Interchange -> Faizabad',
+    reverseLabel: 'Faizabad -> Gulberg Interchange',
+    originAddress: 'Gulberg Interchange, Islamabad Expressway, Islamabad, Pakistan',
+    destinationAddress: 'Faizabad Interchange, Islamabad, Pakistan',
     alternate: 'Lehtrar Road, Park Road, or 9th Avenue -> IJP Road bypass',
-    keywords: ['islamabad highway', 'islamabad expressway', 'faizabad', 'khanna pul', 'koral chowk', 'sohan', 't-chowk', 'zero point'],
+    keywords: ['islamabad highway', 'islamabad expressway', 'gulberg', 'faizabad', 'khanna pul', 'koral chowk', 'sohan', 't-chowk', 'zero point'],
   },
   {
     id: 'murree-road',
@@ -157,8 +146,6 @@ const CORRIDORS = [
     city: 'Rawalpindi',
     forwardLabel: 'Faizabad -> Committee Chowk',
     reverseLabel: 'Committee Chowk -> Faizabad',
-    originCoords: { lat: 33.6632, lng: 73.0842 },
-    destinationCoords: { lat: 33.6063, lng: 73.0658 },
     originAddress: 'Faizabad Interchange, Rawalpindi, Pakistan',
     destinationAddress: 'Committee Chowk, Murree Road, Rawalpindi, Pakistan',
     alternate: 'Rawal Road, Saidpur Road, or IJP Road to bypass Chandni Chowk / Shamsabad',
@@ -170,10 +157,8 @@ const CORRIDORS = [
     city: 'Islamabad',
     forwardLabel: 'Faizabad -> Rawal Dam Chowk',
     reverseLabel: 'Rawal Dam Chowk -> Faizabad',
-    originCoords: { lat: 33.6632, lng: 73.0842 },
-    destinationCoords: { lat: 33.6889, lng: 73.1135 },
-    originAddress: 'Faizabad Interchange, Murree Road, Islamabad, Pakistan',
-    destinationAddress: 'Rawal Dam Chowk, Murree Road, Islamabad, Pakistan',
+    originAddress: 'Faizabad Interchange, Islamabad, Pakistan',
+    destinationAddress: 'Rawal Dam Chowk, Islamabad, Pakistan',
     alternate: 'Srinagar Highway -> 7th Avenue or Park Road / Garden Avenue bypass',
     keywords: ['murree road', 'faizabad', 'rawal chowk', 'rawal dam', 'shakarparian', 'sports complex'],
   },
@@ -181,12 +166,10 @@ const CORRIDORS = [
     id: 'club-road',
     name: 'Club Road',
     city: 'Islamabad',
-    forwardLabel: 'Serena / Kashmir Chowk -> Rawal Dam Chowk',
-    reverseLabel: 'Rawal Dam Chowk -> Serena / Kashmir Chowk',
-    originCoords: { lat: 33.7112, lng: 73.0992 },
-    destinationCoords: { lat: 33.6889, lng: 73.1135 },
-    originAddress: 'Serena Hotel, Club Road, Islamabad, Pakistan',
-    destinationAddress: 'Rawal Dam Chowk, Park Road, Islamabad, Pakistan',
+    forwardLabel: 'Rawal Dam Chowk -> Serena / Kashmir Chowk',
+    reverseLabel: 'Serena / Kashmir Chowk -> Rawal Dam Chowk',
+    originAddress: 'Rawal Dam Chowk, Islamabad, Pakistan',
+    destinationAddress: 'Serena Hotel, Club Road, Islamabad, Pakistan',
     alternate: 'Park Road -> Chak Shahzad link or 7th Avenue -> Margalla Road',
     keywords: ['club road', 'rawal dam chowk', 'kashmir chowk', 'sports complex', 'aabpara'],
   },
@@ -196,8 +179,6 @@ const CORRIDORS = [
     city: 'Islamabad',
     forwardLabel: 'Serena Chowk -> Sector G-13 / Motorway',
     reverseLabel: 'Sector G-13 / Motorway -> Serena Chowk',
-    originCoords: { lat: 33.7112, lng: 73.0992 },
-    destinationCoords: { lat: 33.6494, lng: 72.9718 },
     originAddress: 'Serena Chowk, Srinagar Highway, Islamabad, Pakistan',
     destinationAddress: 'Sector G-13, Srinagar Highway, Islamabad, Pakistan',
     alternate: 'Margalla Road (north) or IJP Road / Service Road South (G-10/G-11)',
@@ -209,8 +190,6 @@ const CORRIDORS = [
     city: 'Islamabad',
     forwardLabel: 'Sector F-8 / Jinnah Ave -> IJP Road',
     reverseLabel: 'IJP Road -> Sector F-8 / Jinnah Ave',
-    originCoords: { lat: 33.7042, lng: 73.0598 },
-    destinationCoords: { lat: 33.6534, lng: 73.0309 },
     originAddress: '9th Avenue and Jinnah Avenue, Sector F-8, Islamabad, Pakistan',
     destinationAddress: '9th Avenue and IJP Road, Islamabad, Pakistan',
     alternate: '10th Avenue / Sector G-9-G-10 service roads or 7th Avenue',
@@ -222,8 +201,6 @@ const CORRIDORS = [
     city: 'Islamabad',
     forwardLabel: 'F-8 / F-10 Markaz -> D-Chowk / Blue Area',
     reverseLabel: 'D-Chowk / Blue Area -> F-8 / F-10 Markaz',
-    originCoords: { lat: 33.7042, lng: 73.0598 },
-    destinationCoords: { lat: 33.7165, lng: 73.0688 },
     originAddress: 'F-10 Markaz, Jinnah Avenue, Islamabad, Pakistan',
     destinationAddress: 'D-Chowk, Jinnah Avenue, Islamabad, Pakistan',
     alternate: 'Margalla Road (parallel north) or Nazim-ud-Din Road / Ibn-e-Sina Road',
@@ -260,16 +237,59 @@ function parseSeconds(str) {
 }
 
 /**
- * 24/7 Free-Tier Google Maps Routes API v2 Single-Call Multi-Waypoint Batching:
- * - Google's `Routes: Compute Routes Pro` (`TRAFFIC_AWARE`) allows up to 25 intermediate waypoints
- *   in a SINGLE `computeRoutes` request and includes 5,000 FREE requests per month.
- * - By chaining all 10 bidirectional corridors (including Rawal Road & Murree Road Faizabad–Rawal Dam
- *   before Club Road) into 1 single multi-waypoint request and sharing adjacent hub junctions
- *   (Chaklala, Faizabad, Serena, F-8/Jinnah Ave), all 10 corridors × 2 directions = 20 directional legs
- *   fit inside 23 intermediate waypoints (<= 25 limit).
- * - Even running 24/7 every 15 minutes (peak AND off-peak, 96 runs/day):
- *     96 runs/day × 1 call/run × 30 days = 2,880 calls/month (only 57% of the 5,000/month free tier!).
+ * Pakistan Commute Peak-Slot Scheduler (UTC+5 / PKT) for Accurate Real-Time Google Routes Probing:
+ * - Why per-corridor calls instead of 1 giant 25-waypoint chain:
+ *   Chaining 10 corridors into a single 3-hour trip pushes later legs hours into the future, causing
+ *   Google Routes API to fall back to free-flow `staticDuration` (+0%) instead of live traffic.
+ * - Probing each of the 10 corridors individually (`origin -> dest -> origin`) measures BOTH directions
+ *   at `t = NOW` with real live traffic (`10` calls per scan).
+ * - Quota Math (100% inside Google Maps Routes Pro 5,000 FREE calls/month cap):
+ *   15 active commute slots/day × 10 calls/slot × 31 days = 4,650 calls/month (< 5,000 free cap):
+ *     Morning Rush (7): 07:45, 08:00, 08:15, 08:30, 08:45, 09:00, 09:30 PKT
+ *     Evening Rush (8): 17:00, 17:30, 17:45, 18:00, 18:15, 18:30, 19:00, 19:30 PKT
+ *   Manual/forced triggers (`FORCE_GOOGLE_PROBE=true`) bypass the schedule anytime.
  */
+const PKT_GOOGLE_SLOTS = new Set([
+  '07:45', '08:00', '08:15', '08:30', '08:45', '09:00', '09:30',
+  '17:00', '17:30', '17:45', '18:00', '18:15', '18:30', '19:00', '19:30',
+]);
+
+function getRoundedPktSlot(nowMs = Date.now()) {
+  const pktDate = new Date(nowMs + 5 * 3600 * 1000);
+  const totalMin = pktDate.getUTCHours() * 60 + pktDate.getUTCMinutes();
+  const roundedMin = Math.round(totalMin / 15) * 15;
+  const wrapped = ((roundedMin % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(wrapped / 60)).padStart(2, '0');
+  const mm = String(wrapped % 60).padStart(2, '0');
+  const yyyy = pktDate.getUTCFullYear();
+  const mo = String(pktDate.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(pktDate.getUTCDate()).padStart(2, '0');
+  return { slotTime: `${hh}:${mm}`, slotKey: `${yyyy}-${mo}-${dd} ${hh}:${mm}` };
+}
+
+function shouldRunGoogleProbe(state) {
+  if (!GOOGLE_MAPS_API_KEY) return { run: false, reason: 'GOOGLE_MAPS_API_KEY missing', slotKey: '' };
+  const { slotTime, slotKey } = getRoundedPktSlot();
+  if (FORCE_GOOGLE_PROBE) {
+    return { run: true, reason: `FORCE_GOOGLE_PROBE=true (${slotTime} PKT)`, slotKey };
+  }
+  if (!PKT_GOOGLE_SLOTS.has(slotTime)) {
+    return {
+      run: false,
+      reason: `Outside PKT peak Google slots (current rounded PKT: ${slotTime}; active slots: ${[...PKT_GOOGLE_SLOTS].join(', ')})`,
+      slotKey,
+    };
+  }
+  if (state.lastGoogleProbeSlot === slotKey) {
+    return {
+      run: false,
+      reason: `PKT slot ${slotTime} (${slotKey}) already probed`,
+      slotKey,
+    };
+  }
+  return { run: true, reason: `PKT peak slot ${slotTime} matched`, slotKey };
+}
+
 function recordGoogleLegMetric(corridor, dirKey, dirLabel, leg, legMetrics, findings) {
   if (!leg) return;
   const liveSec = parseSeconds(leg.duration);
@@ -317,235 +337,119 @@ function recordGoogleLegMetric(corridor, dirKey, dirLabel, leg, legMetrics, find
   }
 }
 
-async function probeGoogleRoutesBidirectional() {
-  if (!GOOGLE_MAPS_API_KEY) return { findings: [], legMetrics: {} };
+async function probeGoogleRoutesBidirectional(state) {
+  const decision = shouldRunGoogleProbe(state);
+  if (!decision.run) {
+    console.log(`[Google Routes] Skipped (${decision.reason}). @shaheryarhassan X monitor still running.`);
+    return { findings: [], legMetrics: {}, skipped: true };
+  }
 
   const findings = [];
   const legMetrics = {};
 
-  // Build 1 single batched waypoint sequence covering all 9 corridors in both directions (24 intermediates <= 25 limit)
-  const allWaypoints = [CORRIDORS[0].originCoords];
-  const corridorLegMap = [];
-  let legCounter = 0;
-
-  for (let i = 0; i < CORRIDORS.length; i++) {
-    const c = CORRIDORS[i];
-    const currentPos = allWaypoints[allWaypoints.length - 1];
-    const sameOrigin =
-      Math.abs(currentPos.lat - c.originCoords.lat) < 0.0005 &&
-      Math.abs(currentPos.lng - c.originCoords.lng) < 0.0005;
-
-    if (!sameOrigin) {
-      allWaypoints.push(c.originCoords);
-      legCounter += 1; // Connector hop to c.originCoords (ignored)
-    }
-
-    // Outbound leg: c.originCoords -> c.destinationCoords
-    allWaypoints.push(c.destinationCoords);
-    const forwardLegIdx = legCounter;
-    legCounter += 1;
-
-    // Inbound leg: c.destinationCoords -> c.originCoords
-    allWaypoints.push(c.originCoords);
-    const reverseLegIdx = legCounter;
-    legCounter += 1;
-
-    corridorLegMap.push({ corridor: c, forwardLegIdx, reverseLegIdx });
-  }
-
-  const originPt = allWaypoints[0];
-  const destinationPt = allWaypoints[allWaypoints.length - 1];
-  const intermediatePts = allWaypoints.slice(1, -1);
-
-  const originWaypoint = {
-    location: {
-      latLng: {
-        latitude: originPt.lat,
-        longitude: originPt.lng,
-      },
-    },
-  };
-
-  const intermediates = intermediatePts.map((pt) => ({
-    location: {
-      latLng: {
-        latitude: pt.lat,
-        longitude: pt.lng,
-      },
-    },
-    vehicleStopover: true,
-  }));
-
-  const destinationWaypoint = {
-    location: {
-      latLng: {
-        latitude: destinationPt.lat,
-        longitude: destinationPt.lng,
-      },
-    },
-  };
-
   console.log(
-    `[Google Routes] Running 24/7 single-call batched probe (1 API call for all ${CORRIDORS.length} corridors × 2 directions = ${CORRIDORS.length * 2} legs, ${intermediates.length} intermediates; 2,880 calls/mo < 5,000 free cap)`
+    `[Google Routes] Running independent per-corridor real-time probes (${CORRIDORS.length} calls for ${CORRIDORS.length * 2} legs at t=NOW; reason: ${decision.reason})`
   );
 
-  try {
-    const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': GOOGLE_MAPS_API_KEY,
-        'X-Goog-FieldMask':
-          'routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters',
-      },
-      body: JSON.stringify({
-        origin: originWaypoint,
-        intermediates,
-        destination: destinationWaypoint,
-        travelMode: 'DRIVE',
-        routingPreference: 'TRAFFIC_AWARE',
-        languageCode: 'en-US',
-        regionCode: 'PK',
-        units: 'METRIC',
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
-
-    const data = await res.json();
-    const legs = data?.routes?.[0]?.legs || [];
-
-    if (res.ok && legs.length >= legCounter) {
-      for (const entry of corridorLegMap) {
-        const { corridor, forwardLegIdx, reverseLegIdx } = entry;
-        recordGoogleLegMetric(
-          corridor,
-          `${corridor.id}::forward`,
-          corridor.forwardLabel,
-          legs[forwardLegIdx],
-          legMetrics,
-          findings
-        );
-        recordGoogleLegMetric(
-          corridor,
-          `${corridor.id}::reverse`,
-          corridor.reverseLabel,
-          legs[reverseLegIdx],
-          legMetrics,
-          findings
-        );
-      }
-      return { findings, legMetrics };
-    }
-
-    console.warn(
-      `[Google Routes] Batched probe returned HTTP ${res.status} (legs=${legs.length}): ${data?.error?.message || 'falling back to per-corridor probe to isolate any road closure'}`
-    );
-    if (res.status === 429 || data?.error?.status === 'RESOURCE_EXHAUSTED') {
-      return { findings, legMetrics };
-    }
-  } catch (err) {
-    console.warn('[Google Routes] Batched probe error, falling back to per-corridor:', err.message);
-  }
-
-  // Fallback: probe corridors individually only if the batched chain failed (e.g. hard road closure on one corridor)
-  for (const corridor of CORRIDORS) {
-    try {
-      const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': GOOGLE_MAPS_API_KEY,
-          'X-Goog-FieldMask':
-            'routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters',
-        },
-        body: JSON.stringify({
-          origin: {
-            location: {
-              latLng: {
-                latitude: corridor.originCoords.lat,
-                longitude: corridor.originCoords.lng,
-              },
-            },
+  const probeResults = await Promise.all(
+    CORRIDORS.map(async (corridor) => {
+      try {
+        const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': GOOGLE_MAPS_API_KEY,
+            'X-Goog-FieldMask':
+              'routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters',
           },
-          intermediates: [
-            {
-              location: {
-                latLng: {
-                  latitude: corridor.destinationCoords.lat,
-                  longitude: corridor.destinationCoords.lng,
-                },
+          body: JSON.stringify({
+            origin: { address: corridor.originAddress },
+            intermediates: [
+              {
+                address: corridor.destinationAddress,
+                vehicleStopover: true,
               },
-              vehicleStopover: true,
-            },
-          ],
-          destination: {
-            location: {
-              latLng: {
-                latitude: corridor.originCoords.lat,
-                longitude: corridor.originCoords.lng,
-              },
-            },
-          },
-          travelMode: 'DRIVE',
-          routingPreference: 'TRAFFIC_AWARE',
-          languageCode: 'en-US',
-          regionCode: 'PK',
-          units: 'METRIC',
-        }),
-        signal: AbortSignal.timeout(12000),
-      });
-
-      const data = await res.json();
-      if (!res.ok) continue;
-
-      const route = data.routes?.[0];
-      const legs = route?.legs || [];
-      if (!route || legs.length === 0) {
-        const key = `${corridor.id}::forward`;
-        legMetrics[key] = {
-          key,
-          corridorId: corridor.id,
-          corridorName: corridor.name,
-          directionLabel: 'Both Directions',
-          delayPct: 100,
-          delaySec: 1800,
-          liveMin: 0,
-          baseMin: 0,
-          closed: true,
-          source: 'Google Routes',
-          alternate: corridor.alternate,
-        };
-        findings.push({
-          key,
-          corridor: `${corridor.name} (Both Directions)`,
-          urgent: true,
-          severity: 'POSSIBLE CLOSURE',
-          detail: `No drivable route returned. Alt: ${corridor.alternate}`,
+            ],
+            destination: { address: corridor.originAddress },
+            travelMode: 'DRIVE',
+            routingPreference: 'TRAFFIC_AWARE',
+            languageCode: 'en-US',
+            regionCode: 'PK',
+            units: 'METRIC',
+          }),
+          signal: AbortSignal.timeout(12000),
         });
-        continue;
-      }
 
-      recordGoogleLegMetric(
-        corridor,
-        `${corridor.id}::forward`,
-        corridor.forwardLabel,
-        legs[0],
-        legMetrics,
-        findings
-      );
-      recordGoogleLegMetric(
-        corridor,
-        `${corridor.id}::reverse`,
-        corridor.reverseLabel,
-        legs[1],
-        legMetrics,
-        findings
-      );
-    } catch (err) {
-      console.warn(`[Google Routes] Error on ${corridor.name}:`, err.message);
+        const data = await res.json();
+        if (!res.ok) {
+          console.warn(
+            `[Google Routes] HTTP ${res.status} on ${corridor.name}: ${data?.error?.message || 'request failed'}`
+          );
+          return null;
+        }
+        return { corridor, route: data.routes?.[0] || null };
+      } catch (err) {
+        console.warn(`[Google Routes] Error on ${corridor.name}:`, err.message);
+        return null;
+      }
+    })
+  );
+
+  let anySuccess = false;
+  for (const item of probeResults) {
+    if (!item) continue;
+    anySuccess = true;
+    const { corridor, route } = item;
+    const legs = route?.legs || [];
+    if (!route || legs.length === 0) {
+      const key = `${corridor.id}::forward`;
+      legMetrics[key] = {
+        key,
+        corridorId: corridor.id,
+        corridorName: corridor.name,
+        directionLabel: 'Both Directions',
+        delayPct: 100,
+        delaySec: 1800,
+        delayMin: 30,
+        liveMin: 0,
+        baseMin: 0,
+        closed: true,
+        source: 'Google Routes',
+        alternate: corridor.alternate,
+      };
+      findings.push({
+        key,
+        corridor: `${corridor.name} (Both Directions)`,
+        urgent: true,
+        severity: 'POSSIBLE CLOSURE',
+        detail: `No drivable route returned. Alt: ${corridor.alternate}`,
+      });
+      continue;
     }
+
+    recordGoogleLegMetric(
+      corridor,
+      `${corridor.id}::forward`,
+      corridor.forwardLabel,
+      legs[0],
+      legMetrics,
+      findings
+    );
+    recordGoogleLegMetric(
+      corridor,
+      `${corridor.id}::reverse`,
+      corridor.reverseLabel,
+      legs[1],
+      legMetrics,
+      findings
+    );
   }
-  return { findings, legMetrics };
+
+  if (anySuccess && decision.slotKey) {
+    state.lastGoogleProbeSlot = decision.slotKey;
+  }
+
+  return { findings, legMetrics, skipped: false };
 }
 
 /**
@@ -841,6 +745,8 @@ function loadState() {
       return {
         lastHash: parsed.lastHash || '',
         lastDispatchedAt: parsed.lastDispatchedAt || null,
+        lastGoogleProbeSlot:
+          typeof parsed.lastGoogleProbeSlot === 'string' ? parsed.lastGoogleProbeSlot : null,
         seenTweetIds: Array.isArray(parsed.seenTweetIds) ? parsed.seenTweetIds : [],
         lastTweetSyncAt: parsed.lastTweetSyncAt || null,
         activeCongestions:
@@ -855,6 +761,7 @@ function loadState() {
   return {
     lastHash: '',
     lastDispatchedAt: null,
+    lastGoogleProbeSlot: null,
     seenTweetIds: [],
     lastTweetSyncAt: null,
     activeCongestions: {},
@@ -918,7 +825,7 @@ async function main() {
     `=== Twin Cities 24/7 Bidirectional Traffic & X (@${X_TARGET_USER}) Monitor @ ${new Date().toISOString()} ===`
   );
   console.log(
-    `Sources active: Google Maps Routes 24/7 Single-Call Batched (${GOOGLE_MAPS_API_KEY ? `ON — 1 call/run across ${CORRIDORS.length} corridors (${CORRIDORS.length * 2} legs) = 2,880/mo < 5,000 free cap` : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (ON) | Active Alert Rule: ${ruleText} (separate per-route notifications)`
+    `Sources active: Google Maps Routes PKT Peak-Slot Per-Corridor (${GOOGLE_MAPS_API_KEY ? `ON — t=NOW probes across ${CORRIDORS.length} corridors (${CORRIDORS.length * 2} legs), ${PKT_GOOGLE_SLOTS.size} PKT rush slots/day <= 4,650/mo < 5,000 free cap` : 'OFF'}), x-tweet-fetcher @${X_TARGET_USER} (24/7 ON) | Active Alert Rule: ${ruleText} (separate per-route notifications)`
   );
 
   const prev = loadState();
@@ -929,7 +836,7 @@ async function main() {
   if (SEND_TEST) {
     await publishNtfy({
       title: 'Twin Cities Traffic & @shaheryarhassan X Watch — Active',
-      message: `Test alert from your standalone GitHub Actions monitor (following @shaheryarhassan X updates + 24/7 single-call batched Google Maps Routes across all ${CORRIDORS.length} Rawalpindi/Islamabad corridors in both directions with rule [${ruleText}] & separate per-route ntfy notifications).`,
+      message: `Test alert from your standalone GitHub Actions monitor (24/7 @shaheryarhassan X updates + PKT Peak-Slot Per-Corridor Google Maps Routes at t=NOW across all ${CORRIDORS.length} Rawalpindi/Islamabad corridors in both directions with rule [${ruleText}] & separate per-route ntfy notifications).`,
       priority: 3,
       tags: ['white_check_mark', 'car'],
     });
@@ -938,7 +845,7 @@ async function main() {
 
   const [tweetSentCount, googleResult] = await Promise.all([
     processUserTweetsAndNotify(prev, X_TARGET_USER),
-    probeGoogleRoutesBidirectional(),
+    probeGoogleRoutesBidirectional(prev),
   ]);
 
   const combinedLegMetrics = { ...googleResult.legMetrics };

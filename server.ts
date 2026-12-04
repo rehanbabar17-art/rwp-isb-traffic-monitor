@@ -58,6 +58,31 @@ const VIP_TERMS = ['vip movement', 'vvip', 'protocol route', 'foreign dignitary'
 const BLOCK_TERMS = ['road block', 'roadblock', 'roads closed', 'road closed', 'sealed', 'container', 'blockade', 'sit-in', 'dharna', 'closure', 'entry closed'];
 const DIVERSION_TERMS = ['diversion', 'traffic plan', 'alternate route', 'alternative route', 'detour', 'rerouted', 'traffic advisory'];
 
+function readLocalEnvFallback(key: string): string {
+  const fromEnv = (process.env[key] || '').trim();
+  if (fromEnv) return fromEnv;
+  const envPath = path.join(__dirname, '.env');
+  try {
+    if (!fs.existsSync(envPath)) return '';
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      if (line.slice(0, eq).trim() !== key) continue;
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      return val.trim();
+    }
+  } catch {
+    // Ignore unreadable .env
+  }
+  return '';
+}
+
 function getMapsApiKey(): string {
   return (process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
 }
@@ -67,7 +92,7 @@ function getTomTomApiKey(): string {
 }
 
 function getGithubToken(): string {
-  return (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+  return readLocalEnvFallback('GITHUB_TOKEN') || readLocalEnvFallback('GH_TOKEN');
 }
 
 function getGithubRepoSlug(): string {
@@ -869,7 +894,7 @@ app.post('/api/github/sync-threshold', async (req, res) => {
     if (!token) {
       res.status(400).json({
         error:
-          'GITHUB_TOKEN is not configured on the server. Local thresholds updated, but could not sync to GitHub Actions.',
+          'GITHUB_TOKEN is not set in this deployed server environment. Add GITHUB_TOKEN in AI Studio Settings → Secrets / Environment Variables so the Shared/Mobile PWA can sync directly with GitHub Actions.',
         delayThresholdPct: nextPct,
         delayThresholdMin: nextMin,
         delayEvalMode: nextMode,
@@ -903,6 +928,7 @@ app.post('/api/github/sync-threshold', async (req, res) => {
             inputs: {
               send_test: 'false',
               dry_run: 'false',
+              force_google_probe: 'true',
             },
           }),
           signal: AbortSignal.timeout(10000),
