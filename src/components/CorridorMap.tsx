@@ -1,14 +1,23 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   APIProvider,
   AdvancedMarker,
+  AdvancedMarkerAnchorPoint,
   InfoWindow,
   Map as GoogleMap,
   Pin,
+  useAdvancedMarkerRef,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
-import { Layers, LocateFixed, Navigation } from 'lucide-react';
+import {
+  Crosshair,
+  Layers,
+  Loader2,
+  LocateFixed,
+  Navigation,
+  X,
+} from 'lucide-react';
 import {
   FOCUS_CORRIDORS,
   TWIN_CITIES_CENTER,
@@ -28,6 +37,13 @@ interface CorridorMapProps {
   probingId: string | null;
 }
 
+interface UserGpsLocation {
+  lat: number;
+  lng: number;
+  accuracy: number;
+  updatedAt: number;
+}
+
 const SEVERITY_COLORS: Record<TrafficSeverity, string> = {
   clear: '#16A34A',
   moderate: '#D97706',
@@ -43,6 +59,32 @@ const SEVERITY_LABELS: Record<TrafficSeverity, string> = {
   blocked: 'Blocked / Severe',
   unknown: 'Live traffic layer',
 };
+
+function formatTimePkt(timestampMs: number): string {
+  try {
+    return new Intl.DateTimeFormat('en-PK', {
+      timeZone: 'Asia/Karachi',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(new Date(timestampMs));
+  } catch {
+    return new Date(timestampMs).toLocaleTimeString();
+  }
+}
+
+function formatGeolocationError(err: GeolocationPositionError): string {
+  switch (err.code) {
+    case err.PERMISSION_DENIED:
+      return 'Location permission denied. Allow location access in your browser settings to show your position on the map.';
+    case err.POSITION_UNAVAILABLE:
+      return 'GPS position unavailable right now. Check that device location services are turned on.';
+    case err.TIMEOUT:
+      return 'Timed out while acquiring an accurate GPS fix. Try again near a window or with mobile GPS enabled.';
+    default:
+      return err.message || 'Unable to retrieve your current location.';
+  }
+}
 
 function TrafficLayerOverlay({ enabled }: { enabled: boolean }) {
   const map = useMap();
@@ -62,38 +104,188 @@ function TrafficLayerOverlay({ enabled }: { enabled: boolean }) {
   return null;
 }
 
+function AccuracyCircleOverlay({ location }: { location: UserGpsLocation | null }) {
+  const map = useMap();
+  const mapsLib = useMapsLibrary('maps');
+  const circleRef = useRef<InstanceType<NonNullable<typeof mapsLib>['Circle']> | null>(null);
+
+  useEffect(() => {
+    if (!map || !mapsLib || !location) {
+      if (circleRef.current) {
+        circleRef.current.setMap(null);
+      }
+      return;
+    }
+
+    if (!circleRef.current) {
+      circleRef.current = new mapsLib.Circle({
+        clickable: false,
+        strokeColor: '#2563EB',
+        strokeOpacity: 0.45,
+        strokeWeight: 1.5,
+        fillColor: '#3B82F6',
+        fillOpacity: 0.12,
+        zIndex: 5,
+      });
+    }
+
+    circleRef.current.setCenter({ lat: location.lat, lng: location.lng });
+    circleRef.current.setRadius(Math.max(location.accuracy, 8));
+    circleRef.current.setMap(map);
+  }, [map, mapsLib, location]);
+
+  useEffect(() => {
+    return () => {
+      if (circleRef.current) {
+        circleRef.current.setMap(null);
+        circleRef.current = null;
+      }
+    };
+  }, []);
+
+  return null;
+}
+
+function UserLocationMarker({
+  location,
+  infoOpen,
+  onOpenInfo,
+  onCloseInfo,
+  onCenterHere,
+  onStopTracking,
+}: {
+  location: UserGpsLocation;
+  infoOpen: boolean;
+  onOpenInfo: () => void;
+  onCloseInfo: () => void;
+  onCenterHere: () => void;
+  onStopTracking: () => void;
+}) {
+  const [markerRef, marker] = useAdvancedMarkerRef();
+
+  return (
+    <>
+      <AdvancedMarker
+        ref={markerRef}
+        position={{ lat: location.lat, lng: location.lng }}
+        anchorPoint={AdvancedMarkerAnchorPoint.CENTER}
+        title={`Your current location (±${Math.round(location.accuracy)}m)`}
+        zIndex={50}
+        onClick={onOpenInfo}
+      >
+        <div className="relative flex h-8 w-8 items-center justify-center">
+          <span
+            className="absolute h-8 w-8 rounded-full bg-blue-500/25"
+            aria-hidden="true"
+          />
+          <span
+            className="relative h-4 w-4 rounded-full border-[2.5px] border-white bg-blue-600 shadow-md ring-1 ring-blue-700/30"
+            aria-label="Your current GPS position"
+          />
+        </div>
+      </AdvancedMarker>
+
+      {infoOpen && marker && (
+        <InfoWindow anchor={marker} maxWidth={260} onCloseClick={onCloseInfo}>
+          <div className="min-w-[210px] p-1 text-slate-900">
+            <div className="text-sm font-semibold text-slate-950">Your Current Location</div>
+            <div className="mt-1 font-mono text-[11px] text-slate-600 tabular-nums">
+              {location.lat.toFixed(6)}, {location.lng.toFixed(6)}
+            </div>
+            <div className="mt-1 flex items-center justify-between text-xs text-slate-600">
+              <span>GPS accuracy: ±{Math.round(location.accuracy)} m</span>
+              <span className="font-mono text-[11px] text-slate-500">
+                {formatTimePkt(location.updatedAt)}
+              </span>
+            </div>
+            <div className="mt-2.5 flex items-center gap-2 border-t border-slate-200 pt-2">
+              <button
+                type="button"
+                onClick={onCenterHere}
+                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-50"
+              >
+                Zoom Here
+              </button>
+              <button
+                type="button"
+                onClick={onStopTracking}
+                className="rounded border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
+              >
+                Stop GPS
+              </button>
+            </div>
+          </div>
+        </InfoWindow>
+      )}
+    </>
+  );
+}
+
 function CameraController({
   selectedCorridorId,
   telemetryById,
   resetNonce,
+  userLocation,
+  userPanNonce,
 }: {
   selectedCorridorId: string | null;
   telemetryById: Record<string, CorridorTelemetry>;
   resetNonce: number;
+  userLocation: UserGpsLocation | null;
+  userPanNonce: number;
 }) {
   const map = useMap();
+  const lastHandledRef = useRef<{
+    selectedCorridorId: string | null;
+    resetNonce: number;
+    userPanNonce: number;
+  }>({
+    selectedCorridorId: null,
+    resetNonce: 0,
+    userPanNonce: 0,
+  });
 
   useEffect(() => {
     if (!map) return;
-    if (!selectedCorridorId) {
+
+    const prev = lastHandledRef.current;
+
+    if (userPanNonce !== prev.userPanNonce && userLocation) {
+      lastHandledRef.current = { selectedCorridorId, resetNonce, userPanNonce };
+      map.panTo({ lat: userLocation.lat, lng: userLocation.lng });
+      map.setZoom(15);
+      return;
+    }
+
+    if (resetNonce !== prev.resetNonce) {
+      lastHandledRef.current = { selectedCorridorId, resetNonce, userPanNonce };
       map.panTo(TWIN_CITIES_CENTER);
       map.setZoom(12);
       return;
     }
-    const corridor = FOCUS_CORRIDORS.find((c) => c.id === selectedCorridorId);
-    if (!corridor) return;
 
-    const telemetry = telemetryById[corridor.id];
-    if (telemetry?.startLocation && telemetry?.endLocation) {
-      const midLat = (telemetry.startLocation.lat + telemetry.endLocation.lat) / 2;
-      const midLng = (telemetry.startLocation.lng + telemetry.endLocation.lng) / 2;
-      map.panTo({ lat: midLat, lng: midLng });
-      map.setZoom(13);
-    } else {
-      map.panTo(corridor.focusCenter);
-      map.setZoom(corridor.focusZoom);
+    if (selectedCorridorId !== prev.selectedCorridorId) {
+      lastHandledRef.current = { selectedCorridorId, resetNonce, userPanNonce };
+      if (!selectedCorridorId) {
+        map.panTo(TWIN_CITIES_CENTER);
+        map.setZoom(12);
+        return;
+      }
+      const corridor = FOCUS_CORRIDORS.find((c) => c.id === selectedCorridorId);
+      if (!corridor) return;
+
+      const telemetry = telemetryById[corridor.id];
+      if (telemetry?.startLocation && telemetry?.endLocation) {
+        const midLat = (telemetry.startLocation.lat + telemetry.endLocation.lat) / 2;
+        const midLng = (telemetry.startLocation.lng + telemetry.endLocation.lng) / 2;
+        map.panTo({ lat: midLat, lng: midLng });
+        map.setZoom(13);
+      } else {
+        map.panTo(corridor.focusCenter);
+        map.setZoom(corridor.focusZoom);
+      }
     }
-  }, [map, selectedCorridorId, telemetryById, resetNonce]);
+  }, [map, selectedCorridorId, telemetryById, resetNonce, userLocation, userPanNonce]);
 
   return null;
 }
@@ -111,6 +303,127 @@ export function CorridorMap({
   const [showTrafficLayer, setShowTrafficLayer] = useState(true);
   const [infoCorridorId, setInfoCorridorId] = useState<string | null>(null);
   const [resetNonce, setResetNonce] = useState(0);
+
+  const [isTrackingGps, setIsTrackingGps] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
+  const [userLocation, setUserLocation] = useState<UserGpsLocation | null>(null);
+  const [userInfoOpen, setUserInfoOpen] = useState(false);
+  const [userPanNonce, setUserPanNonce] = useState(0);
+  const [locationError, setLocationError] = useState<string | null>(null);
+
+  const watchIdRef = useRef<number | null>(null);
+  const trackStartTimeRef = useRef<number>(0);
+  const bestAccuracyRef = useRef<number>(Infinity);
+  const hasCenteredInitialFixRef = useRef<boolean>(false);
+
+  const stopGpsTracking = useCallback(() => {
+    if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setIsTrackingGps(false);
+    setIsLocating(false);
+    setUserLocation(null);
+    setUserInfoOpen(false);
+    bestAccuracyRef.current = Infinity;
+    hasCenteredInitialFixRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleMyLocation = useCallback(() => {
+    setLocationError(null);
+    setInfoCorridorId(null);
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationError('Geolocation is not supported by this browser.');
+      return;
+    }
+
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      setLocationError('Live GPS location requires a secure HTTPS connection.');
+      return;
+    }
+
+    if (isTrackingGps && userLocation) {
+      setUserPanNonce((n) => n + 1);
+      return;
+    }
+
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+
+    setIsTrackingGps(true);
+    setIsLocating(true);
+    trackStartTimeRef.current = Date.now();
+    bestAccuracyRef.current = Infinity;
+    hasCenteredInitialFixRef.current = false;
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const { latitude, longitude, accuracy } = position.coords;
+        const now = Date.now();
+        const isFirstFix = !hasCenteredInitialFixRef.current;
+        const improvedSignificantly =
+          now - trackStartTimeRef.current < 8000 &&
+          accuracy < bestAccuracyRef.current * 0.55;
+
+        // Avoid snapping backwards to a much noisier cell/IP fix right after locking GPS
+        if (
+          !isFirstFix &&
+          accuracy > bestAccuracyRef.current * 2.5 &&
+          accuracy > 150 &&
+          now - trackStartTimeRef.current < 15000
+        ) {
+          setIsLocating(false);
+          return;
+        }
+
+        if (accuracy < bestAccuracyRef.current) {
+          bestAccuracyRef.current = accuracy;
+        }
+
+        setUserLocation({
+          lat: latitude,
+          lng: longitude,
+          accuracy,
+          updatedAt: position.timestamp || now,
+        });
+        setIsLocating(false);
+        setLocationError(null);
+
+        if (isFirstFix || improvedSignificantly) {
+          hasCenteredInitialFixRef.current = true;
+          setUserPanNonce((n) => n + 1);
+        }
+      },
+      (err) => {
+        setIsLocating(false);
+        setLocationError(formatGeolocationError(err));
+        if (err.code === err.PERMISSION_DENIED) {
+          if (watchIdRef.current !== null) {
+            navigator.geolocation.clearWatch(watchIdRef.current);
+            watchIdRef.current = null;
+          }
+          setIsTrackingGps(false);
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      }
+    );
+  }, [isTrackingGps, userLocation]);
 
   const alertsByCorridor = useMemo(() => {
     const grouped: Record<string, IntelAlert[]> = {};
@@ -151,7 +464,49 @@ export function CorridorMap({
           <span>{FOCUS_CORRIDORS.length} Priority Corridors</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center">
+            <button
+              type="button"
+              onClick={handleMyLocation}
+              className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                userLocation
+                  ? 'rounded-l-md border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                  : isTrackingGps
+                    ? 'rounded-l-md border-blue-300 bg-blue-50 text-blue-800'
+                    : 'rounded-md border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+              title={userLocation ? 'Center map on your current GPS position' : 'Show your accurate GPS location on the map'}
+            >
+              {isLocating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Crosshair className="h-3.5 w-3.5" />
+              )}
+              {isLocating && !userLocation
+                ? 'Locating GPS...'
+                : userLocation
+                  ? `My Location (±${Math.round(userLocation.accuracy)}m)`
+                  : 'My Location'}
+            </button>
+
+            {isTrackingGps && (
+              <button
+                type="button"
+                onClick={stopGpsTracking}
+                className={`inline-flex items-center justify-center rounded-r-md border border-l-0 px-2 py-1.5 text-xs transition-colors ${
+                  userLocation
+                    ? 'border-blue-600 bg-blue-700 text-white hover:bg-blue-800'
+                    : 'border-blue-300 bg-blue-100 text-blue-800 hover:bg-blue-200'
+                }`}
+                title="Stop live GPS location tracking"
+                aria-label="Stop live GPS location tracking"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => setShowTrafficLayer((prev) => !prev)}
@@ -169,6 +524,7 @@ export function CorridorMap({
             type="button"
             onClick={() => {
               setInfoCorridorId(null);
+              setUserInfoOpen(false);
               setResetNonce((n) => n + 1);
             }}
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
@@ -178,6 +534,22 @@ export function CorridorMap({
           </button>
         </div>
       </div>
+
+      {locationError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900"
+        >
+          <span>{locationError}</span>
+          <button
+            type="button"
+            onClick={() => setLocationError(null)}
+            className="shrink-0 font-medium text-amber-900 underline hover:text-amber-700"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="relative h-[540px] w-full lg:h-[600px]">
         <APIProvider apiKey={apiKey} language="en" region="PK" libraries={['maps', 'marker']}>
@@ -192,11 +564,28 @@ export function CorridorMap({
             style={{ width: '100%', height: '100%' }}
           >
             <TrafficLayerOverlay enabled={showTrafficLayer} />
+            <AccuracyCircleOverlay location={userLocation} />
             <CameraController
               selectedCorridorId={selectedCorridorId}
               telemetryById={telemetryById}
               resetNonce={resetNonce}
+              userLocation={userLocation}
+              userPanNonce={userPanNonce}
             />
+
+            {userLocation && (
+              <UserLocationMarker
+                location={userLocation}
+                infoOpen={userInfoOpen}
+                onOpenInfo={() => {
+                  setInfoCorridorId(null);
+                  setUserInfoOpen(true);
+                }}
+                onCloseInfo={() => setUserInfoOpen(false)}
+                onCenterHere={() => setUserPanNonce((n) => n + 1)}
+                onStopTracking={stopGpsTracking}
+              />
+            )}
 
             {FOCUS_CORRIDORS.map((corridor, idx) => {
               const telemetry = telemetryById[corridor.id];
@@ -231,6 +620,7 @@ export function CorridorMap({
                   title={corridor.name}
                   zIndex={isSelected ? 30 : hasCriticalAlert ? 25 : 10}
                   onClick={() => {
+                    setUserInfoOpen(false);
                     onSelectCorridor(corridor.id);
                     setInfoCorridorId(corridor.id);
                   }}
@@ -348,6 +738,13 @@ export function CorridorMap({
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />
             Blocked / VIP Alert
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-block h-2.5 w-2.5 rounded-full border border-white bg-blue-600 ring-1 ring-blue-500/40"
+              aria-hidden="true"
+            />
+            Your GPS Location
           </span>
         </div>
         <span className="font-mono text-[11px] text-slate-500">
