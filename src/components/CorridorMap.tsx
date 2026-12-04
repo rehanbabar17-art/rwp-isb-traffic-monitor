@@ -11,6 +11,8 @@ import {
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import {
+  Check,
+  Copy,
   Crosshair,
   Layers,
   Loader2,
@@ -73,16 +75,57 @@ function formatTimePkt(timestampMs: number): string {
   }
 }
 
-function formatGeolocationError(err: GeolocationPositionError): string {
+function detectInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function formatGeolocationError(
+  err: GeolocationPositionError,
+  inIframe: boolean
+): { message: string; isIframePolicyBlock: boolean } {
+  const raw = (err.message || '').toLowerCase();
+  const isPolicyBlock =
+    raw.includes('permissions policy') ||
+    raw.includes('feature policy') ||
+    (inIframe && err.code === err.PERMISSION_DENIED);
+
+  if (isPolicyBlock) {
+    return {
+      message:
+        'Live GPS is blocked inside this embedded preview/share frame. Open the direct app URL in Google Chrome or Safari (or your installed app) to enable Find My Location.',
+      isIframePolicyBlock: true,
+    };
+  }
+
   switch (err.code) {
     case err.PERMISSION_DENIED:
-      return 'Location permission denied. Allow location access in your browser settings to show your position on the map.';
+      return {
+        message:
+          'Location permission denied. Allow location access in your browser site settings to show your position on the map.',
+        isIframePolicyBlock: false,
+      };
     case err.POSITION_UNAVAILABLE:
-      return 'GPS position unavailable right now. Check that device location services are turned on.';
+      return {
+        message:
+          'GPS position unavailable right now. Check that device location services are turned on.',
+        isIframePolicyBlock: false,
+      };
     case err.TIMEOUT:
-      return 'Timed out while acquiring an accurate GPS fix. Try again near a window or with mobile GPS enabled.';
+      return {
+        message:
+          'Timed out while acquiring an accurate GPS fix. Try again near a window or with mobile GPS enabled.',
+        isIframePolicyBlock: false,
+      };
     default:
-      return err.message || 'Unable to retrieve your current location.';
+      return {
+        message: err.message || 'Unable to retrieve your current location.',
+        isIframePolicyBlock: false,
+      };
   }
 }
 
@@ -310,6 +353,8 @@ export function CorridorMap({
   const [userInfoOpen, setUserInfoOpen] = useState(false);
   const [userPanNonce, setUserPanNonce] = useState(0);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [iframePolicyBlocked, setIframePolicyBlocked] = useState(false);
+  const [copiedDirectUrl, setCopiedDirectUrl] = useState(false);
 
   const watchIdRef = useRef<number | null>(null);
   const trackStartTimeRef = useRef<number>(0);
@@ -338,8 +383,20 @@ export function CorridorMap({
     };
   }, []);
 
+  const handleCopyDirectUrl = useCallback(async () => {
+    if (typeof window === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedDirectUrl(true);
+      setTimeout(() => setCopiedDirectUrl(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  }, []);
+
   const handleMyLocation = useCallback(() => {
     setLocationError(null);
+    setIframePolicyBlocked(false);
     setInfoCorridorId(null);
 
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -367,6 +424,8 @@ export function CorridorMap({
     trackStartTimeRef.current = Date.now();
     bestAccuracyRef.current = Infinity;
     hasCenteredInitialFixRef.current = false;
+
+    const inIframe = detectInIframe();
 
     watchIdRef.current = navigator.geolocation.watchPosition(
       (position) => {
@@ -400,6 +459,7 @@ export function CorridorMap({
         });
         setIsLocating(false);
         setLocationError(null);
+        setIframePolicyBlocked(false);
 
         if (isFirstFix || improvedSignificantly) {
           hasCenteredInitialFixRef.current = true;
@@ -408,7 +468,9 @@ export function CorridorMap({
       },
       (err) => {
         setIsLocating(false);
-        setLocationError(formatGeolocationError(err));
+        const formatted = formatGeolocationError(err, inIframe);
+        setLocationError(formatted.message);
+        setIframePolicyBlocked(formatted.isIframePolicyBlock);
         if (err.code === err.PERMISSION_DENIED) {
           if (watchIdRef.current !== null) {
             navigator.geolocation.clearWatch(watchIdRef.current);
@@ -486,8 +548,8 @@ export function CorridorMap({
               {isLocating && !userLocation
                 ? 'Locating GPS...'
                 : userLocation
-                  ? `My Location (±${Math.round(userLocation.accuracy)}m)`
-                  : 'My Location'}
+                  ? `Find My Location (±${Math.round(userLocation.accuracy)}m)`
+                  : 'Find My Location'}
             </button>
 
             {isTrackingGps && (
@@ -538,16 +600,40 @@ export function CorridorMap({
       {locationError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900"
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900"
         >
-          <span>{locationError}</span>
-          <button
-            type="button"
-            onClick={() => setLocationError(null)}
-            className="shrink-0 font-medium text-amber-900 underline hover:text-amber-700"
-          >
-            Dismiss
-          </button>
+          <span className="flex-1">{locationError}</span>
+          <div className="flex items-center gap-3 shrink-0">
+            {iframePolicyBlocked && (
+              <button
+                type="button"
+                onClick={handleCopyDirectUrl}
+                className="inline-flex items-center gap-1 rounded border border-amber-300 bg-white px-2.5 py-1 font-medium text-amber-950 hover:bg-amber-100"
+              >
+                {copiedDirectUrl ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-700" />
+                    Copied Direct URL
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    Copy Direct App Link
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setLocationError(null);
+                setIframePolicyBlocked(false);
+              }}
+              className="font-medium text-amber-900 underline hover:text-amber-700"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -718,6 +804,30 @@ export function CorridorMap({
             )}
           </GoogleMap>
         </APIProvider>
+
+        <button
+          type="button"
+          onClick={handleMyLocation}
+          className={`absolute bottom-6 left-3 z-10 inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold shadow-md transition-colors ${
+            userLocation
+              ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+              : 'border-slate-300 bg-white/95 text-slate-800 hover:bg-white'
+          }`}
+          title={userLocation ? 'Center map on your current GPS position' : 'Find My Location on map'}
+        >
+          {isLocating ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Crosshair className={`h-3.5 w-3.5 ${userLocation ? 'text-white' : 'text-blue-600'}`} />
+          )}
+          <span>
+            {isLocating && !userLocation
+              ? 'Locating...'
+              : userLocation
+                ? `GPS ±${Math.round(userLocation.accuracy)}m`
+                : 'Find My Location'}
+          </span>
+        </button>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">

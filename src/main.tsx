@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
@@ -15,5 +16,26 @@ console.error = (...args: unknown[]) => {
     window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
   }
 };
+
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloadedForUpdate = false;
+
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (registration) {
+        void registration.update();
+      }
+    },
+  });
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloadedForUpdate) {
+      reloadedForUpdate = true;
+      window.location.reload();
+    }
+  });
+}
 
 createRoot(document.getElementById('root')!).render(<App />);
