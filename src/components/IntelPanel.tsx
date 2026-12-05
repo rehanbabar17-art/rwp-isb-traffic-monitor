@@ -8,7 +8,12 @@ import {
   ShieldAlert,
   TrafficCone,
 } from 'lucide-react';
-import type { IncidentCategory, IntelAlert, IntelScanResult } from '../shared/corridors';
+import {
+  FOCUS_CORRIDORS,
+  type IncidentCategory,
+  type IntelAlert,
+  type IntelScanResult,
+} from '../shared/corridors';
 
 interface IntelPanelProps {
   intel: IntelScanResult | null;
@@ -67,7 +72,7 @@ export function IntelPanel({
             @shaheryarhassan (Shehryar Hassan / #CAOTG) Live X Feed
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Follows @shaheryarhassan on X via x-tweet-fetcher (Nitter / Browser Snapshot + FxTwitter hydration) alongside Google Maps Routes API v2 across all 9 Twin Cities corridors.
+            Follows @shaheryarhassan on X via x-tweet-fetcher (Nitter / Browser Snapshot + FxTwitter hydration) alongside Google Maps Routes API v2 across all {FOCUS_CORRIDORS.length} Twin Cities corridors.
           </p>
         </div>
         <button
@@ -257,7 +262,7 @@ export function IntelPanel({
               <dl className="mt-3 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <dt className="font-medium text-slate-800">Google Maps Routes API v2</dt>
-                  <dd className="font-mono text-slate-500">9 Corridors × 2 Directions</dd>
+                  <dd className="font-mono text-slate-500">{FOCUS_CORRIDORS.length} Corridors × 2 Directions</dd>
                 </div>
                 <div className="flex items-center justify-between">
                   <dt className="font-medium text-slate-800">Shehryar Hassan (#CAOTG)</dt>

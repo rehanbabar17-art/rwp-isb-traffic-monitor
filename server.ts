@@ -59,6 +59,8 @@ const dispatchHistory: NtfyDispatchRecord[] = [];
 const VIP_TERMS = ['vip movement', 'vvip', 'protocol route', 'foreign dignitary', 'foreign delegation', 'state visit', 'motorcade', 'cricket team route', 'team movement', 'security route'];
 const BLOCK_TERMS = ['road block', 'roadblock', 'roads closed', 'road closed', 'sealed', 'container', 'blockade', 'sit-in', 'dharna', 'closure', 'entry closed'];
 const DIVERSION_TERMS = ['diversion', 'traffic plan', 'alternate route', 'alternative route', 'detour', 'rerouted', 'traffic advisory'];
+const SLOW_TERMS = ['slow traffic', 'heavy traffic', 'traffic jam', 'jammed', 'gridlock', 'congestion', 'choked', 'stuck', 'bumper to bumper', 'long queue', 'accident', 'breakdown'];
+const CLEAR_TERMS = ['traffic clear', 'roads clear', 'road clear', 'now clear', 'all clear', 'traffic normal', 'smooth flow', 'flowing smoothly', 'opened for traffic', 'open for traffic', 'reopened', 'blockade lifted', 'diversion lifted'];
 
 function readLocalEnvFallback(key: string): string {
   const fromEnv = (process.env[key] || '').trim();
@@ -569,7 +571,10 @@ async function runOpenIntelligenceScan(forceRefresh = false): Promise<IntelScanR
 
   // Fetch live @shaheryarhassan (CAOTG) tweets via x-tweet-fetcher methodology
   const xtfTweets = await fetchShaheryarHassanTweetsXtf('shaheryarhassan');
-  const twoDaysAgoSec = Math.floor(Date.now() / 1000) - 48 * 3600;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const twoDaysAgoSec = nowSec - 48 * 3600;
+  const sixHoursAgoSec = nowSec - 6 * 3600;
+
   for (const tw of xtfTweets) {
     if (tw.created_timestamp > 0 && tw.created_timestamp < twoDaysAgoSec) continue;
     const lower = tw.text.toLowerCase();
@@ -578,16 +583,27 @@ async function runOpenIntelligenceScan(forceRefresh = false): Promise<IntelScanR
         lower.includes(c.name.toLowerCase()) ||
         c.watchKeywords.some((kw) => lower.includes(kw.toLowerCase()))
     );
-    const isVip = VIP_TERMS.some((t) => lower.includes(t));
-    const isBlock = BLOCK_TERMS.some((t) => lower.includes(t)) || lower.includes('accident');
-    const isDiversion = DIVERSION_TERMS.some((t) => lower.includes(t));
-    const category: IncidentCategory = isVip
-      ? 'vip_movement'
-      : isBlock
-        ? 'road_block'
-        : isDiversion
-          ? 'diversion'
-          : 'slow_traffic';
+    const isClear = CLEAR_TERMS.some((t) => lower.includes(t)) && !lower.includes('not clear');
+    const isVip = !isClear && VIP_TERMS.some((t) => lower.includes(t));
+    const isBlock = !isClear && BLOCK_TERMS.some((t) => lower.includes(t));
+    const isDiversion = !isClear && DIVERSION_TERMS.some((t) => lower.includes(t));
+    const isSlow = !isClear && SLOW_TERMS.some((t) => lower.includes(t));
+
+    // Skip unrelated non-traffic posts so they don't count as traffic disruptions
+    if (!isClear && !isVip && !isBlock && !isDiversion && !isSlow) continue;
+
+    const category: IncidentCategory = isClear
+      ? 'clear'
+      : isVip
+        ? 'vip_movement'
+        : isBlock
+          ? 'road_block'
+          : isDiversion
+            ? 'diversion'
+            : 'slow_traffic';
+
+    const isFreshCritical =
+      (isVip || isBlock) && (tw.created_timestamp === 0 || tw.created_timestamp >= sixHoursAgoSec);
 
     const firstLine = tw.text.replace(/\s+/g, ' ').trim().slice(0, 120);
     alerts.push({
@@ -595,7 +611,7 @@ async function runOpenIntelligenceScan(forceRefresh = false): Promise<IntelScanR
       corridorId: matchedCorridor?.id ?? null,
       corridorName: matchedCorridor?.name ?? 'CAOTG (@shaheryarhassan)',
       category,
-      severity: isVip || isBlock ? 'critical' : 'high',
+      severity: isClear ? 'low' : isFreshCritical ? 'critical' : 'high',
       headline: `${tw.author}: ${firstLine}`,
       details: `${tw.text} (❤️ ${tw.likes} · 🔁 ${tw.retweets} · 👁 ${tw.views})`,
       sourceLabel: 'X @shaheryarhassan (x-tweet-fetcher)',

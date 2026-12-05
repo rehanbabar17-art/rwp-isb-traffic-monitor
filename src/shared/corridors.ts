@@ -122,6 +122,36 @@ export interface NtfyDispatchRecord {
   error?: string;
 }
 
+export interface EffectiveCorridorState {
+  status: TrafficSeverity;
+  hasCriticalAlert: boolean;
+  criticalAlert: IntelAlert | null;
+  isDisrupted: boolean;
+}
+
+export function getEffectiveCorridorSeverity(
+  telemetry?: CorridorTelemetry,
+  corridorAlerts: IntelAlert[] = []
+): EffectiveCorridorState {
+  const criticalAlert =
+    corridorAlerts.find(
+      (a) =>
+        a.severity === 'critical' &&
+        (a.category === 'vip_movement' || a.category === 'road_block')
+    ) ?? null;
+  const hasCriticalAlert = criticalAlert !== null;
+  const baseStatus: TrafficSeverity = telemetry?.status ?? 'unknown';
+  const status: TrafficSeverity = hasCriticalAlert ? 'blocked' : baseStatus;
+  const isDisrupted = status === 'moderate' || status === 'heavy' || status === 'blocked';
+
+  return {
+    status,
+    hasCriticalAlert,
+    criticalAlert,
+    isDisrupted,
+  };
+}
+
 export const TWIN_CITIES_CENTER = { lat: 33.664, lng: 73.068 };
 
 export const FOCUS_CORRIDORS: CorridorDefinition[] = [

@@ -23,6 +23,7 @@ import {
 import {
   FOCUS_CORRIDORS,
   TWIN_CITIES_CENTER,
+  getEffectiveCorridorSeverity,
   type CorridorDefinition,
   type CorridorTelemetry,
   type IntelAlert,
@@ -676,15 +677,10 @@ export function CorridorMap({
             {FOCUS_CORRIDORS.map((corridor, idx) => {
               const telemetry = telemetryById[corridor.id];
               const corridorAlerts = alertsByCorridor[corridor.id] ?? [];
-              const hasCriticalAlert = corridorAlerts.some(
-                (a) =>
-                  a.category === 'vip_movement' ||
-                  a.category === 'road_block' ||
-                  a.severity === 'critical'
+              const { status: severity, hasCriticalAlert } = getEffectiveCorridorSeverity(
+                telemetry,
+                corridorAlerts
               );
-              const severity: TrafficSeverity = hasCriticalAlert
-                ? 'blocked'
-                : telemetry?.status ?? 'unknown';
               const isSelected = corridor.id === selectedCorridorId;
               const position = telemetry?.startLocation
                 ? {
@@ -753,12 +749,13 @@ export function CorridorMap({
                   {(() => {
                     const t = telemetryById[activeInfoCorridor.id];
                     const alerts = alertsByCorridor[activeInfoCorridor.id] ?? [];
+                    const effective = getEffectiveCorridorSeverity(t, alerts);
                     return (
                       <div className="mt-2.5 space-y-2 border-t border-slate-200 pt-2 text-xs">
                         {t && t.liveDurationSeconds !== null ? (
                           <div className="flex items-center justify-between font-mono tabular-nums">
                             <span className="text-slate-600">
-                              {SEVERITY_LABELS[t.status]}
+                              {SEVERITY_LABELS[effective.status]}
                             </span>
                             <span className="font-semibold text-slate-900">
                               {Math.round(t.liveDurationSeconds / 60)}m live
@@ -767,15 +764,19 @@ export function CorridorMap({
                                 : ''}
                             </span>
                           </div>
+                        ) : effective.hasCriticalAlert ? (
+                          <div className="font-medium text-red-700">
+                            Blocked / VIP Advisory active
+                          </div>
                         ) : (
                           <div className="text-slate-500">
                             Probe corridor for exact Routes API travel delay.
                           </div>
                         )}
 
-                        {alerts.length > 0 && (
+                        {effective.criticalAlert && (
                           <div className="border-t border-slate-100 pt-1.5 text-red-700">
-                            {alerts[0].headline}
+                            {effective.criticalAlert.headline}
                           </div>
                         )}
 

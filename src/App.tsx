@@ -20,6 +20,7 @@ import { RepoPanel } from './components/RepoPanel';
 import {
   FOCUS_CORRIDORS,
   formatThresholdRuleLabel,
+  getEffectiveCorridorSeverity,
   type CorridorDefinition,
   type CorridorTelemetry,
   type DelayEvalMode,
@@ -403,28 +404,48 @@ export default function App() {
     []
   );
 
+  const alertsByCorridor = useMemo(() => {
+    const grouped: Record<string, IntelAlert[]> = {};
+    for (const alert of intel?.alerts ?? []) {
+      if (!alert.corridorId) continue;
+      if (!grouped[alert.corridorId]) grouped[alert.corridorId] = [];
+      grouped[alert.corridorId].push(alert);
+    }
+    return grouped;
+  }, [intel]);
+
   const metrics = useMemo(() => {
-    const probed = Object.values(telemetryById).filter((t) => t.liveDurationSeconds !== null);
-    const disruptedRoutes = probed.filter(
-      (t) => t.status === 'heavy' || t.status === 'blocked' || t.status === 'moderate'
-    ).length;
-    const intelDisruptions = (intel?.alerts ?? []).filter(
-      (a) => a.category !== 'clear'
-    ).length;
-    const avgDelayPct =
-      probed.length > 0
-        ? Math.round(
-            probed.reduce((acc, cur) => acc + (cur.delayPercent ?? 0), 0) / probed.length
-          )
-        : null;
+    let probedCount = 0;
+    let activeDisruptions = 0;
+    let delaySum = 0;
+    let delayCount = 0;
+
+    for (const corridor of FOCUS_CORRIDORS) {
+      const t = telemetryById[corridor.id];
+      const hasTelemetry = Boolean(t && !t.error && t.status !== 'unknown');
+      if (hasTelemetry) {
+        probedCount += 1;
+      }
+      if (t && !t.error && t.delayPercent !== null) {
+        delaySum += t.delayPercent;
+        delayCount += 1;
+      }
+
+      const effective = getEffectiveCorridorSeverity(t, alertsByCorridor[corridor.id] ?? []);
+      if (effective.isDisrupted) {
+        activeDisruptions += 1;
+      }
+    }
+
+    const avgDelayPct = delayCount > 0 ? Math.round(delaySum / delayCount) : null;
 
     return {
-      probedCount: probed.length,
-      activeDisruptions: disruptedRoutes + intelDisruptions,
+      probedCount,
+      activeDisruptions,
       avgDelayPct,
       dispatchedCount: history.filter((h) => h.ok).length,
     };
-  }, [telemetryById, intel, history]);
+  }, [telemetryById, alertsByCorridor, history]);
 
   const selectedCorridor = useMemo(
     () => FOCUS_CORRIDORS.find((c) => c.id === selectedCorridorId) ?? FOCUS_CORRIDORS[0],
@@ -500,6 +521,10 @@ export default function App() {
             <div className="mt-1 space-y-0.5">
               {FOCUS_CORRIDORS.map((corridor) => {
                 const t = telemetryById[corridor.id];
+                const effective = getEffectiveCorridorSeverity(
+                  t,
+                  alertsByCorridor[corridor.id] ?? []
+                );
                 const isSelected = selectedCorridorId === corridor.id && activeTab === 'map';
                 return (
                   <button
@@ -518,14 +543,18 @@ export default function App() {
                     <span className="truncate pr-2">{corridor.shortName}</span>
                     <span
                       className={`font-mono text-[11px] tabular-nums shrink-0 ${
-                        t ? SEVERITY_TEXT[t.status].className : 'text-slate-400'
+                        effective.status !== 'unknown'
+                          ? SEVERITY_TEXT[effective.status].className
+                          : 'text-slate-400'
                       }`}
                     >
-                      {t && t.delayPercent !== null
-                        ? `+${t.delayPercent}%`
-                        : t?.status === 'blocked'
-                          ? 'BLOCKED'
-                          : '—'}
+                      {effective.hasCriticalAlert
+                        ? 'BLOCKED'
+                        : t && t.delayPercent !== null
+                          ? `+${t.delayPercent}%`
+                          : effective.status === 'blocked'
+                            ? 'BLOCKED'
+                            : '—'}
                     </span>
                   </button>
                 );
@@ -760,7 +789,11 @@ export default function App() {
                   {metrics.activeDisruptions}
                 </div>
                 <div className="mt-1 truncate text-xs text-slate-500" title={activeRuleSummary}>
-                  Rule: {activeRuleSummary}
+                  {metrics.activeDisruptions > 0
+                    ? `${metrics.activeDisruptions} of ${FOCUS_CORRIDORS.length} corridors delayed / blocked`
+                    : metrics.probedCount > 0
+                      ? `All ${metrics.probedCount} probed corridors clear`
+                      : `0 of ${FOCUS_CORRIDORS.length} corridors disrupted`}
                 </div>
               </div>
 
@@ -851,6 +884,10 @@ export default function App() {
 
                     {(() => {
                       const t = telemetryById[selectedCorridor.id];
+                      const effective = getEffectiveCorridorSeverity(
+                        t,
+                        alertsByCorridor[selectedCorridor.id] ?? []
+                      );
                       return (
                         <div className="mt-4 space-y-3 border-t border-slate-200 pt-4">
                           <div className="grid grid-cols-3 gap-3 text-xs">
@@ -870,17 +907,24 @@ export default function App() {
                               <div className="text-slate-500">Delay (% / Min)</div>
                               <div
                                 className={`mt-0.5 font-mono text-sm font-semibold tabular-nums ${
-                                  t ? SEVERITY_TEXT[t.status].className : 'text-slate-500'
+                                  SEVERITY_TEXT[effective.status].className
                                 }`}
                               >
-                                {t && t.delayPercent !== null
-                                  ? formatDelayImpact(t)
-                                  : t
-                                    ? SEVERITY_TEXT[t.status].label
-                                    : 'Not probed'}
+                                {effective.hasCriticalAlert
+                                  ? 'Blocked (X Alert)'
+                                  : t && t.delayPercent !== null
+                                    ? formatDelayImpact(t)
+                                    : SEVERITY_TEXT[effective.status].label}
                               </div>
                             </div>
                           </div>
+
+                          {effective.criticalAlert && (
+                            <div className="border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                              <span className="font-semibold">Live X Alert: </span>
+                              {effective.criticalAlert.headline}
+                            </div>
+                          )}
 
                           {t?.speedSummary && (
                             <div className="text-xs text-slate-700">
@@ -921,7 +965,7 @@ export default function App() {
                     })()}
                   </div>
 
-                  {/* All 9 Corridors Status Table */}
+                  {/* All Priority Corridors Status Table */}
                   <div className="flex-1 border border-slate-200 bg-white">
                     <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
                       <h3 className="text-sm font-semibold text-slate-900">
@@ -943,10 +987,12 @@ export default function App() {
                         <tbody className="divide-y divide-slate-200">
                           {FOCUS_CORRIDORS.map((corridor) => {
                             const t = telemetryById[corridor.id];
+                            const effective = getEffectiveCorridorSeverity(
+                              t,
+                              alertsByCorridor[corridor.id] ?? []
+                            );
                             const isSelected = selectedCorridor.id === corridor.id;
-                            const statusMeta = t
-                              ? SEVERITY_TEXT[t.status]
-                              : SEVERITY_TEXT.unknown;
+                            const statusMeta = SEVERITY_TEXT[effective.status];
 
                             return (
                               <tr
@@ -970,9 +1016,9 @@ export default function App() {
                                   <span
                                     className={`inline-flex items-center gap-1 font-medium ${statusMeta.className}`}
                                   >
-                                    {t?.status === 'blocked' || t?.status === 'heavy' ? (
+                                    {effective.status === 'blocked' || effective.status === 'heavy' ? (
                                       <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                                    ) : t?.status === 'clear' ? (
+                                    ) : effective.status === 'clear' ? (
                                       <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                                     ) : null}
                                     {statusMeta.label}
