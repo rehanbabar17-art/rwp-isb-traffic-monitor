@@ -326,69 +326,73 @@ export const CHECKPOINT_LOOPS: CheckpointLoopDefinition[] = [
     stops: [
       {
         label: 'Gulberg Interchange (Inbound)',
-        latLng: { lat: 33.5980, lng: 73.1365 },
-        heading: 318,
+        latLng: { lat: 33.5983, lng: 73.1365 },
+        heading: 322,
       },
       {
         label: 'Koral Chowk (Inbound)',
-        latLng: { lat: 33.6095, lng: 73.1288 },
-        heading: 332,
+        latLng: { lat: 33.6086, lng: 73.1281 },
+        heading: 330,
       },
       {
         label: 'Khanna Pul (Inbound)',
-        latLng: { lat: 33.6345, lng: 73.1145 },
-        heading: 315,
+        latLng: { lat: 33.6363, lng: 73.1077 },
+        heading: 322,
       },
       {
         label: 'Faizabad (Murree Rd Northbound)',
-        latLng: { lat: 33.6635, lng: 73.0865 },
-        heading: 35,
+        latLng: { lat: 33.6660, lng: 73.0878 },
+        heading: 42,
       },
       {
         label: 'Rawal Dam Chowk (Northbound)',
-        latLng: { lat: 33.6980, lng: 73.1115 },
-        heading: 10,
+        latLng: { lat: 33.6982, lng: 73.1104 },
+        heading: 350,
       },
       {
-        label: 'Serena Hotel (Club Rd)',
-        address: 'Serena Hotel, Club Road, Islamabad, Pakistan',
+        label: 'Serena Chowk (Club Rd Inbound)',
+        latLng: { lat: 33.7128, lng: 73.1000 },
+        heading: 295,
       },
       {
-        label: 'D-Chowk (Blue Area)',
-        address: 'D-Chowk, Jinnah Avenue, Islamabad, Pakistan',
+        label: 'D-Chowk / Blue Area East (Jinnah Ave)',
+        latLng: { lat: 33.7219, lng: 73.0813 },
+        heading: 242,
       },
       {
         label: 'The Centaurus (Jinnah Ave / F-8)',
-        latLng: { lat: 33.7078, lng: 73.0498 },
+        latLng: { lat: 33.7085, lng: 73.0539 },
+        heading: 62,
       },
       {
-        label: 'Serena Hotel (Return)',
-        address: 'Serena Hotel, Club Road, Islamabad, Pakistan',
+        label: 'Serena Chowk (Club Rd Return)',
+        latLng: { lat: 33.7139, lng: 73.1029 },
+        heading: 155,
       },
       {
         label: 'Rawal Dam Chowk (Southbound)',
-        latLng: { lat: 33.6948, lng: 73.1100 },
+        latLng: { lat: 33.6853, lng: 73.1067 },
         heading: 225,
       },
       {
         label: 'Faizabad (Expressway Outbound)',
-        latLng: { lat: 33.6510, lng: 73.0920 },
-        heading: 135,
+        latLng: { lat: 33.6580, lng: 73.0928 },
+        heading: 145,
       },
       {
         label: 'Khanna Pul (Outbound)',
-        latLng: { lat: 33.6275, lng: 73.1210 },
-        heading: 150,
-      },
-      {
-        label: 'Koral Chowk (Outbound)',
-        latLng: { lat: 33.6030, lng: 73.1325 },
+        latLng: { lat: 33.6290, lng: 73.1138 },
         heading: 142,
       },
       {
+        label: 'Koral Chowk (Outbound)',
+        latLng: { lat: 33.6075, lng: 73.1299 },
+        heading: 145,
+      },
+      {
         label: 'Gulberg Interchange (Outbound)',
-        latLng: { lat: 33.5995, lng: 73.1355 },
-        heading: 140,
+        latLng: { lat: 33.5996, lng: 73.1358 },
+        heading: 145,
       },
     ],
     destination: {
@@ -530,52 +534,53 @@ export const CHECKPOINT_LOOPS: CheckpointLoopDefinition[] = [
     stops: [
       {
         label: 'Koral Chowk (Old Airport Rd East)',
-        latLng: { lat: 33.6048, lng: 73.1280 },
+        latLng: { lat: 33.6085, lng: 73.1180 },
         heading: 75,
       },
       {
         label: 'Rawal Road Turn (Amma Chowk)',
-        latLng: { lat: 33.5978, lng: 73.0846 },
-      },
-      {
-        label: 'Chandni Chowk (Murree Rd)',
-        latLng: { lat: 33.6279, lng: 73.0703 },
+        latLng: { lat: 33.5991, lng: 73.0816 },
         heading: 340,
       },
       {
-        label: 'Committee Chowk (Murree Rd)',
-        latLng: { lat: 33.6123, lng: 73.0662 },
+        label: 'Chandni Chowk (Murree Rd)',
+        latLng: { lat: 33.6281, lng: 73.0707 },
         heading: 200,
       },
       {
+        label: 'Committee Chowk (Murree Rd)',
+        latLng: { lat: 33.6132, lng: 73.0650 },
+        heading: 20,
+      },
+      {
         label: 'Faizabad (Murree Rd Northbound)',
-        latLng: { lat: 33.6570, lng: 73.0815 },
+        latLng: { lat: 33.6585, lng: 73.0821 },
         heading: 30,
       },
       {
         label: '9th Avenue & IJP Road (Northbound)',
-        latLng: { lat: 33.6525, lng: 73.0391 },
-        heading: 358,
+        latLng: { lat: 33.6660, lng: 73.0585 },
+        heading: 325,
       },
       {
         label: '9th Avenue & Jinnah Ave (F-8)',
-        latLng: { lat: 33.7025, lng: 73.0391 },
-        heading: 358,
+        latLng: { lat: 33.6905, lng: 73.0430 },
+        heading: 325,
       },
       {
         label: 'Sector G-13 (Srinagar Hwy West)',
-        latLng: { lat: 33.6425, lng: 72.9635 },
-        heading: 240,
+        latLng: { lat: 33.6455, lng: 72.9725 },
+        heading: 60,
       },
       {
         label: 'Zero Point / Peshawar Mor (Eastbound)',
-        latLng: { lat: 33.6868, lng: 73.0445 },
-        heading: 62,
+        latLng: { lat: 33.6816, lng: 73.0500 },
+        heading: 145,
       },
       {
         label: '9th Avenue & IJP Road (Southbound)',
-        latLng: { lat: 33.6525, lng: 73.0389 },
-        heading: 178,
+        latLng: { lat: 33.6650, lng: 73.0615 },
+        heading: 120,
       },
       {
         label: 'Chandni Chowk (Southbound)',
@@ -585,7 +590,7 @@ export const CHECKPOINT_LOOPS: CheckpointLoopDefinition[] = [
     ],
     destination: {
       label: 'Rawal Road Turn (Amma Chowk)',
-      latLng: { lat: 33.5978, lng: 73.0846 },
+      latLng: { lat: 33.5991, lng: 73.0816 },
     },
     legs: [
       {

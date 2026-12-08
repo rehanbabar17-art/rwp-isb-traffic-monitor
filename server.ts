@@ -1032,8 +1032,8 @@ app.post('/api/corridors/probe', async (req, res) => {
   }
 });
 
-function buildGoogleWaypoint(stop: CheckpointStopSpec, isIntermediate = false) {
-  const base: Record<string, unknown> = stop.latLng
+function buildGoogleWaypoint(stop: CheckpointStopSpec, _isIntermediate = false) {
+  return stop.latLng
     ? {
         location: {
           latLng: { latitude: stop.latLng.lat, longitude: stop.latLng.lng },
@@ -1041,34 +1041,70 @@ function buildGoogleWaypoint(stop: CheckpointStopSpec, isIntermediate = false) {
         },
       }
     : { address: stop.address };
-  if (isIntermediate) {
-    base.vehicleStopover = true;
-  }
-  return base;
 }
 
-app.post('/api/loops/probe', async (_req, res) => {
+function buildRotatedLoopSpec(loop: (typeof CHECKPOINT_LOOPS)[number], startOffset: number) {
+  if (!startOffset || startOffset <= 0 || loop.stops.length === 0) {
+    return {
+      origin: loop.origin,
+      stops: loop.stops,
+      destination: loop.destination,
+      legOffset: 0,
+    };
+  }
+  const ring = [loop.origin, ...loop.stops];
+  const n = ring.length;
+  const idx = startOffset % n;
+  const rotatedOrigin = ring[idx];
+  const rotatedStops = [...ring.slice(idx + 1), ...ring.slice(0, idx)];
+  return {
+    origin: rotatedOrigin,
+    stops: rotatedStops,
+    destination: rotatedOrigin,
+    legOffset: idx,
+  };
+}
+
+app.post('/api/loops/probe', async (req, res) => {
   const apiKey = getMapsApiKey();
   if (!apiKey) {
     res.status(400).json({ error: 'GOOGLE_MAPS_API_KEY not configured on server.' });
     return;
   }
 
+  const targetLoopId = typeof req.body?.loopId === 'string' ? req.body.loopId.trim() : '';
+  const includeSteps = req.body?.includeSteps === true;
+  const rotateLoop1 = req.body?.rotateLoop1 === true;
+  const targetLoops = targetLoopId
+    ? CHECKPOINT_LOOPS.filter((l) => l.id === targetLoopId)
+    : CHECKPOINT_LOOPS;
+
+  const fieldMask = includeSteps
+    ? 'routes.duration,routes.staticDuration,routes.distanceMeters,routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters,routes.legs.startLocation,routes.legs.endLocation,routes.legs.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.distanceMeters,routes.legs.steps.startLocation'
+    : 'routes.duration,routes.staticDuration,routes.distanceMeters,routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters,routes.legs.startLocation,routes.legs.endLocation';
+
   try {
     const loopsOut = [];
-    for (const loop of CHECKPOINT_LOOPS) {
+    for (const loop of targetLoops) {
+      const startOffset = rotateLoop1
+        ? loop.id === 'loop-1-expressway-blue-area'
+          ? 8
+          : loop.id === 'loop-2-rwp-srinagar-9th'
+            ? 6
+            : 0
+        : 0;
+      const specLoop = buildRotatedLoopSpec(loop, startOffset);
       const response = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Goog-Api-Key': apiKey,
-          'X-Goog-FieldMask':
-            'routes.duration,routes.staticDuration,routes.distanceMeters,routes.legs.duration,routes.legs.staticDuration,routes.legs.distanceMeters,routes.legs.startLocation,routes.legs.endLocation',
+          'X-Goog-FieldMask': fieldMask,
         },
         body: JSON.stringify({
-          origin: buildGoogleWaypoint(loop.origin, false),
-          intermediates: loop.stops.map((s) => buildGoogleWaypoint(s, true)),
-          destination: buildGoogleWaypoint(loop.destination, false),
+          origin: buildGoogleWaypoint(specLoop.origin, false),
+          intermediates: specLoop.stops.map((s) => buildGoogleWaypoint(s, true)),
+          destination: buildGoogleWaypoint(specLoop.destination, false),
           travelMode: 'DRIVE',
           routingPreference: 'TRAFFIC_AWARE',
           languageCode: 'en-US',
@@ -1089,6 +1125,12 @@ app.post('/api/loops/probe', async (_req, res) => {
             distanceMeters?: number;
             startLocation?: { latLng?: { latitude: number; longitude: number } };
             endLocation?: { latLng?: { latitude: number; longitude: number } };
+            polyline?: { encodedPolyline?: string };
+            steps?: Array<{
+              distanceMeters?: number;
+              startLocation?: { latLng?: { latitude: number; longitude: number } };
+              navigationInstruction?: { maneuver?: string; instructions?: string };
+            }>;
           }>;
         }>;
       };
@@ -1105,7 +1147,8 @@ app.post('/api/loops/probe', async (_req, res) => {
 
       const route = payload.routes?.[0];
       const legs = (route?.legs || []).map((leg, i) => {
-        const spec = loop.legs[i];
+        const specIndex = (i + specLoop.legOffset) % loop.legs.length;
+        const spec = loop.legs[specIndex];
         const liveSec = parseDurationSeconds(leg.duration) ?? 0;
         const staticSec = parseDurationSeconds(leg.staticDuration) ?? 0;
         const delaySec = Math.max(0, liveSec - staticSec);
@@ -1122,6 +1165,17 @@ app.post('/api/loops/probe', async (_req, res) => {
           delayPct,
           startLocation: leg.startLocation?.latLng || null,
           endLocation: leg.endLocation?.latLng || null,
+          ...(includeSteps
+            ? {
+                encodedPolyline: leg.polyline?.encodedPolyline || null,
+                steps: (leg.steps || []).map((s) => ({
+                  distanceMeters: s.distanceMeters ?? 0,
+                  maneuver: s.navigationInstruction?.maneuver || '',
+                  instructions: (s.navigationInstruction?.instructions || '').replace(/\s+/g, ' '),
+                  startLocation: s.startLocation?.latLng || null,
+                })),
+              }
+            : {}),
         };
       });
 
