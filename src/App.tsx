@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { CorridorMap } from './components/CorridorMap';
+import { CheckpointTrafficPanel } from './components/CheckpointTrafficPanel';
 import { IntelPanel } from './components/IntelPanel';
 import { NtfyPanel, type NtfyDraft } from './components/NtfyPanel';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -843,20 +844,22 @@ export default function App() {
             )}
 
             {activeTab === 'map' && (
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-                <div className="xl:col-span-7">
-                  <CorridorMap
-                    selectedCorridorId={selectedCorridorId}
-                    onSelectCorridor={(id) => setSelectedCorridorId(id)}
-                    telemetryById={telemetryById}
-                    intelAlerts={intel?.alerts ?? []}
-                    onProbeCorridor={(id) => handleProbeCorridor(id, true)}
-                    onComposeAlert={handleComposeFromCorridor}
-                    probingId={probingId}
-                  />
-                </div>
+              <div className="space-y-6">
+                <CheckpointTrafficPanel />
+                <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+                  <div className="xl:col-span-7">
+                    <CorridorMap
+                      selectedCorridorId={selectedCorridorId}
+                      onSelectCorridor={(id) => setSelectedCorridorId(id)}
+                      telemetryById={telemetryById}
+                      intelAlerts={intel?.alerts ?? []}
+                      onProbeCorridor={(id) => handleProbeCorridor(id, true)}
+                      onComposeAlert={handleComposeFromCorridor}
+                      probingId={probingId}
+                    />
+                  </div>
 
-                <div className="flex flex-col gap-6 xl:col-span-5">
+                  <div className="flex flex-col gap-6 xl:col-span-5">
                   {/* Selected Corridor Detail Inspector */}
                   <div className="border border-slate-200 bg-white p-5">
                     <div className="flex items-start justify-between gap-3">
@@ -1030,6 +1033,7 @@ export default function App() {
                         </tbody>
                       </table>
                     </div>
+                  </div>
                   </div>
                 </div>
               </div>
