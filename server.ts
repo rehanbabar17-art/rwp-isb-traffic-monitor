@@ -1088,7 +1088,7 @@ app.post('/api/loops/probe', async (req, res) => {
     for (const loop of targetLoops) {
       const startOffset = rotateLoop1
         ? loop.id === 'loop-1-expressway-blue-area'
-          ? 8
+          ? 7
           : loop.id === 'loop-2-rwp-srinagar-9th'
             ? 6
             : 0

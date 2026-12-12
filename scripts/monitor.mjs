@@ -5,9 +5,9 @@
  * 100% standalone Node.js 22 script — ZERO npm dependencies and ZERO dependency on Google AI Studio.
  * Designed to run automatically on GitHub Actions every 15 minutes or locally via `node scripts/monitor.mjs`.
  *
- * 2-Loop Checkpoint Coverage (27 Bidirectional Road Segments across 10 Corridors):
- *  - Loop 1 (15 segments): Telenor 345 HQ (Gulberg) -> Gulberg Interchange -> Koral -> Khanna Pul ->
- *    Faizabad -> Rawal Dam -> Serena -> D-Chowk / Blue Area -> Centaurus / F-8 -> return to Telenor HQ.
+ * 2-Loop Checkpoint Coverage (26 Bidirectional Road Segments across Twin Cities Corridors):
+ *  - Loop 1 (14 segments): Telenor 345 HQ (Gulberg) -> Gulberg Interchange -> Koral -> Khanna Pul ->
+ *    Faizabad -> Zero Point -> Faisal Ave -> Blue Area (Centaurus <-> D-Chowk) -> return via Faisal Ave & Expressway to Telenor HQ.
  *  - Loop 2 (12 segments): Chaklala Scheme 3 -> Old Airport Rd -> Rawal Rd -> Murree Rd (RWP) ->
  *    Faizabad -> IJP / 9th Ave -> Srinagar Hwy (G-13 <-> Zero Point) -> return to Rawal Rd Turn.
  *
@@ -95,23 +95,22 @@ function formatThresholdRule() {
 const CHECKPOINT_LOOPS = [
   {
     id: 'loop-1-expressway-blue-area',
-    name: 'Loop 1 · Gulberg (Telenor HQ) <-> Expressway <-> Club Rd <-> Blue Area',
+    name: 'Loop 1 · Gulberg (Telenor HQ) ↔ Islamabad Expressway ↔ Zero Point ↔ Blue Area',
     origin: {
       label: 'Telenor 345 HQ (Gulberg Greens)',
       address: '345 Telenor Campus, Gulberg Greens, Islamabad, Pakistan',
     },
     stops: [
       { label: 'Gulberg Interchange (Inbound)', latLng: { lat: 33.5983, lng: 73.1365 }, heading: 322 },
-      { label: 'Koral Chowk (Inbound)', latLng: { lat: 33.6086, lng: 73.1281 }, heading: 330 },
+      { label: 'Koral Chowk (Inbound)', latLng: { lat: 33.6115, lng: 73.1266 }, heading: 322 },
       { label: 'Khanna Pul (Inbound)', latLng: { lat: 33.6363, lng: 73.1077 }, heading: 322 },
-      { label: 'Faizabad (Murree Rd Northbound)', latLng: { lat: 33.6660, lng: 73.0878 }, heading: 42 },
-      { label: 'Rawal Dam Chowk (Northbound)', latLng: { lat: 33.6982, lng: 73.1104 }, heading: 350 },
-      { label: 'Serena Chowk (Club Rd Inbound)', latLng: { lat: 33.7128, lng: 73.1000 }, heading: 295 },
-      { label: 'D-Chowk / Blue Area East (Jinnah Ave)', latLng: { lat: 33.7219, lng: 73.0813 }, heading: 242 },
-      { label: 'The Centaurus (Jinnah Ave / F-8)', latLng: { lat: 33.7085, lng: 73.0539 }, heading: 62 },
-      { label: 'Serena Chowk (Club Rd Return)', latLng: { lat: 33.7139, lng: 73.1029 }, heading: 155 },
-      { label: 'Rawal Dam Chowk (Southbound)', latLng: { lat: 33.6853, lng: 73.1067 }, heading: 225 },
-      { label: 'Faizabad (Expressway Outbound)', latLng: { lat: 33.6580, lng: 73.0928 }, heading: 145 },
+      { label: 'Faizabad Interchange (Expressway Inbound)', latLng: { lat: 33.6680, lng: 73.0844 }, heading: 322 },
+      { label: 'Zero Point / Faisal Ave (Inbound)', latLng: { lat: 33.6942, lng: 73.0646 }, heading: 325 },
+      { label: 'Blue Area West / Centaurus (Jinnah Ave Eastbound)', latLng: { lat: 33.7120, lng: 73.0596 }, heading: 62 },
+      { label: 'D-Chowk / Blue Area East (Jinnah Ave)', latLng: { lat: 33.7233, lng: 73.0818 }, heading: 242 },
+      { label: 'Blue Area / Centaurus Return (Faisal Ave Southbound)', latLng: { lat: 33.7040, lng: 73.0577 }, heading: 145 },
+      { label: 'Zero Point Interchange (Expressway Outbound)', latLng: { lat: 33.6855, lng: 73.0717 }, heading: 142 },
+      { label: 'Faizabad Interchange (Expressway Outbound)', latLng: { lat: 33.6580, lng: 73.0928 }, heading: 145 },
       { label: 'Khanna Pul (Outbound)', latLng: { lat: 33.6290, lng: 73.1138 }, heading: 142 },
       { label: 'Koral Chowk (Outbound)', latLng: { lat: 33.6075, lng: 73.1299 }, heading: 145 },
       { label: 'Gulberg Interchange (Outbound)', latLng: { lat: 33.5996, lng: 73.1358 }, heading: 145 },
@@ -150,53 +149,46 @@ const CHECKPOINT_LOOPS = [
         alternate: 'Use Park Road -> Rawal Dam or IJP Road -> 9th Avenue',
       },
       {
-        id: 'loop1-murree-isb-in',
-        corridorId: 'murree-road-islamabad',
-        corridorName: 'Murree Road (Faizabad - Rawal Dam)',
-        segmentName: 'Faizabad -> Rawal Dam Chowk',
-        alternate: 'Use Srinagar Highway -> 7th Avenue bypass',
+        id: 'loop1-hwy-faizabad-zeropoint',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Faizabad -> Zero Point Interchange',
+        alternate: 'Use 9th Avenue -> Jinnah Ave or Murree Rd -> Club Rd -> Serena',
       },
       {
-        id: 'loop1-club-in',
-        corridorId: 'club-road',
-        corridorName: 'Club Road',
-        segmentName: 'Rawal Dam Chowk -> Serena Hotel',
-        alternate: 'Use 7th Avenue -> Margalla Road or Srinagar Highway',
-      },
-      {
-        id: 'loop1-serena-dchowk',
+        id: 'loop1-faisal-zeropoint-bluearea',
         corridorId: 'jinnah-avenue',
-        corridorName: 'Jinnah Avenue',
-        segmentName: 'Serena Hotel -> D-Chowk / Blue Area',
-        alternate: 'Use Margalla Road or Khayaban-e-Suharwardy',
-      },
-      {
-        id: 'loop1-jinnah-west',
-        corridorId: 'jinnah-avenue',
-        corridorName: 'Jinnah Avenue',
-        segmentName: 'D-Chowk / Blue Area -> Centaurus / F-8',
-        alternate: 'Use Margalla Road (parallel north) or Nazim-ud-Din Road',
+        corridorName: 'Blue Area / Faisal Avenue',
+        segmentName: 'Zero Point -> Blue Area / Centaurus',
+        alternate: 'Use 7th Avenue -> Blue Area or 9th Avenue -> Jinnah Ave',
       },
       {
         id: 'loop1-jinnah-east',
         corridorId: 'jinnah-avenue',
         corridorName: 'Jinnah Avenue',
-        segmentName: 'Centaurus / Blue Area -> D-Chowk -> Serena Hotel',
-        alternate: 'Use Margalla Road or Srinagar Highway via Zero Point',
+        segmentName: 'Centaurus -> D-Chowk / Blue Area',
+        alternate: 'Use Margalla Road or Nazim-ud-Din Road',
       },
       {
-        id: 'loop1-club-out',
-        corridorId: 'club-road',
-        corridorName: 'Club Road',
-        segmentName: 'Serena Hotel -> Rawal Dam Chowk',
-        alternate: 'Use Srinagar Highway -> Zero Point -> Faizabad',
+        id: 'loop1-jinnah-west',
+        corridorId: 'jinnah-avenue',
+        corridorName: 'Jinnah Avenue',
+        segmentName: 'D-Chowk / Blue Area -> Centaurus (Westbound)',
+        alternate: 'Use Margalla Road or Nazim-ud-Din Road',
       },
       {
-        id: 'loop1-murree-isb-out',
-        corridorId: 'murree-road-islamabad',
-        corridorName: 'Murree Road (Faizabad - Rawal Dam)',
-        segmentName: 'Rawal Dam Chowk -> Faizabad',
-        alternate: 'Use Park Road -> Khanna Pul or Srinagar Hwy -> Zero Point',
+        id: 'loop1-faisal-bluearea-zeropoint',
+        corridorId: 'jinnah-avenue',
+        corridorName: 'Blue Area / Faisal Avenue',
+        segmentName: 'Centaurus -> Zero Point Interchange',
+        alternate: 'Use 7th Avenue -> Srinagar Hwy or Margalla Rd -> 9th Ave',
+      },
+      {
+        id: 'loop1-hwy-zeropoint-faizabad',
+        corridorId: 'islamabad-highway',
+        corridorName: 'Islamabad Highway',
+        segmentName: 'Zero Point -> Faizabad Interchange',
+        alternate: 'Use Srinagar Hwy -> Rawal Dam -> Murree Rd or IJP Road',
       },
       {
         id: 'loop1-hwy-faizabad-khanna',
@@ -346,53 +338,63 @@ const CORRIDOR_ROLLUPS = [
     id: 'rollup-hwy-outbound',
     corridorId: 'islamabad-highway',
     corridorName: 'Islamabad Highway',
-    directionLabel: 'Faizabad -> Khanna -> Koral -> Gulberg (Outbound Corridor)',
-    legIds: ['loop1-hwy-faizabad-khanna', 'loop1-hwy-khanna-koral', 'loop1-hwy-koral-gulberg'],
+    directionLabel: 'Zero Point -> Faizabad -> Khanna -> Koral -> Gulberg (Outbound Corridor)',
+    legIds: [
+      'loop1-hwy-zeropoint-faizabad',
+      'loop1-hwy-faizabad-khanna',
+      'loop1-hwy-khanna-koral',
+      'loop1-hwy-koral-gulberg',
+    ],
     supersededByRollupIds: [],
-    alternate: 'Use Park Road -> Lehtrar Road or IJP Road -> Old Airport Road -> Koral',
+    alternate: 'Use Srinagar Hwy -> Rawal Dam -> Murree Rd / Park Rd -> Lehtrar Rd or IJP -> Old Airport Rd',
   },
   {
     id: 'rollup-hwy-inbound',
     corridorId: 'islamabad-highway',
     corridorName: 'Islamabad Highway',
-    directionLabel: 'Gulberg -> Koral -> Khanna -> Faizabad (Inbound Corridor)',
-    legIds: ['loop1-hwy-gulberg-koral', 'loop1-hwy-koral-khanna', 'loop1-hwy-khanna-faizabad'],
+    directionLabel: 'Gulberg -> Koral -> Khanna -> Faizabad -> Zero Point (Inbound Corridor)',
+    legIds: [
+      'loop1-hwy-gulberg-koral',
+      'loop1-hwy-koral-khanna',
+      'loop1-hwy-khanna-faizabad',
+      'loop1-hwy-faizabad-zeropoint',
+    ],
     supersededByRollupIds: [],
-    alternate: 'Use Koral -> Old Airport Rd -> Rawal Rd or Lehtrar Rd -> Park Road',
+    alternate: 'Use Koral -> Old Airport Rd -> Rawal Rd or Lehtrar Rd -> Park Rd -> Murree Rd',
   },
   {
     id: 'rollup-blue-area-to-gulberg',
     corridorId: 'islamabad-highway',
     corridorName: 'Blue Area -> Gulberg Route',
-    directionLabel: 'Blue Area / Serena -> Rawal Dam -> Faizabad -> Expressway -> Gulberg',
+    directionLabel: 'Blue Area / D-Chowk -> Faisal Ave -> Zero Point -> Islamabad Expy -> Gulberg',
     legIds: [
-      'loop1-jinnah-east',
-      'loop1-club-out',
-      'loop1-murree-isb-out',
+      'loop1-jinnah-west',
+      'loop1-faisal-bluearea-zeropoint',
+      'loop1-hwy-zeropoint-faizabad',
       'loop1-hwy-faizabad-khanna',
       'loop1-hwy-khanna-koral',
       'loop1-hwy-koral-gulberg',
       'loop1-gulberg-ave-out',
     ],
     supersededByRollupIds: ['rollup-hwy-outbound'],
-    alternate: 'Use Srinagar Highway -> Zero Point -> IJP -> Old Airport Rd or Park Road -> Lehtrar Rd',
+    alternate: 'Use 7th Ave -> Srinagar Hwy -> Rawal Dam -> Murree Rd / Park Rd or 9th Ave -> IJP -> Old Airport Rd -> Koral',
   },
   {
     id: 'rollup-gulberg-to-blue-area',
     corridorId: 'islamabad-highway',
     corridorName: 'Gulberg -> Blue Area Route',
-    directionLabel: 'Telenor HQ / Gulberg -> Expressway -> Faizabad -> Rawal Dam -> Serena -> Blue Area',
+    directionLabel: 'Telenor HQ / Gulberg -> Islamabad Expy -> Zero Point -> Faisal Ave -> Blue Area',
     legIds: [
       'loop1-gulberg-ave-in',
       'loop1-hwy-gulberg-koral',
       'loop1-hwy-koral-khanna',
       'loop1-hwy-khanna-faizabad',
-      'loop1-murree-isb-in',
-      'loop1-club-in',
-      'loop1-serena-dchowk',
+      'loop1-hwy-faizabad-zeropoint',
+      'loop1-faisal-zeropoint-bluearea',
+      'loop1-jinnah-east',
     ],
     supersededByRollupIds: ['rollup-hwy-inbound'],
-    alternate: 'Use Lehtrar Rd -> Park Rd -> Rawal Chowk -> Srinagar Hwy or IJP -> 9th Ave',
+    alternate: 'Use Lehtrar Rd -> Park Rd -> Rawal Dam -> Club Rd -> Serena or IJP -> 9th Ave -> Jinnah Ave',
   },
   {
     id: 'rollup-murree-rwp-south',
@@ -435,7 +437,7 @@ function validatePublicHttpsUrl(rawUrl) {
     ) {
       return null;
     }
-    return u.toString();
+    return u.toString().replace(/\/+$/, '');
   } catch {
     return null;
   }
@@ -591,7 +593,11 @@ async function probeGoogleCheckpointLoops(state) {
   const decision = shouldRunGoogleProbe(state);
   if (!decision.run) {
     console.log(`[Google Routes] Skipped (${decision.reason}). @shaheryarhassan X monitor still running.`);
-    return { legMetrics: {}, skipped: true };
+    return {
+      legMetrics: {},
+      skipped: true,
+      quietHours: decision.reason.includes('quiet hours'),
+    };
   }
 
   const slotInfo = getRoundedPktSlot();
@@ -610,7 +616,7 @@ async function probeGoogleCheckpointLoops(state) {
     CHECKPOINT_LOOPS.map(async (loop) => {
       const startOffset =
         isOutboundFirstSlot && loop.id === 'loop-1-expressway-blue-area'
-          ? 8
+          ? 7
           : isOutboundFirstSlot && loop.id === 'loop-2-rwp-srinagar-9th'
             ? 6
             : 0;
@@ -1172,11 +1178,9 @@ async function main() {
   }
 
   const activeCongestions = prev.activeCongestions || {};
-  if (!googleResult.skipped) {
-    for (const staleKey of Object.keys(activeCongestions)) {
-      if (!VALID_LEG_KEYS.has(staleKey) && !combinedLegMetrics[staleKey]) {
-        delete activeCongestions[staleKey];
-      }
+  for (const staleKey of Object.keys(activeCongestions)) {
+    if (!VALID_LEG_KEYS.has(staleKey) && !combinedLegMetrics[staleKey]) {
+      delete activeCongestions[staleKey];
     }
   }
   const newlyOrWorsenedCongested = [];
@@ -1342,9 +1346,67 @@ async function main() {
     prev.lastDispatchedAt = nowIso;
   }
 
+  // 3. After ANY ntfy notification sent in this run, send a separate summary notification
+  //    listing every currently congested route so the user can see the current status at a glance.
+  const totalPrimaryNtfySent =
+    clearedCongestions.length + newlyOrWorsenedCongested.length + tweetSentCount;
+
+  if (totalPrimaryNtfySent > 0) {
+    // Brief delay so ntfy orders this summary strictly as the newest notification on top
+    await new Promise((resolve) => setTimeout(resolve, 800));
+
+    const activeList = Object.entries(activeCongestions)
+      .map(([key, rec]) => ({ key, ...rec }))
+      .sort((a, b) => {
+        if ((b.delayPct || 0) !== (a.delayPct || 0)) return (b.delayPct || 0) - (a.delayPct || 0);
+        return (b.delaySec || 0) - (a.delaySec || 0);
+      });
+
+    if (activeList.length === 0) {
+      await publishNtfy({
+        title: 'Congested Routes Right Now: All Clear (0)',
+        message: [
+          `All monitored Twin Cities routes are clear right now (rule: ${ruleText}).`,
+          ...(googleResult.quietHours
+            ? ['Note: Google Routes quiet hours active (12:01 AM - 06:45 AM PKT).']
+            : []),
+        ].join('\n'),
+        priority: 3,
+        tags: ['white_check_mark', 'clipboard'],
+      });
+    } else {
+      const hasSevere = activeList.some(
+        (r) => (r.delayPct || 0) >= 25 || (r.delaySec || 0) >= 8 * 60
+      );
+      const lines = activeList.map((r, idx) => {
+        const dMin =
+          typeof r.delayMin === 'number'
+            ? r.delayMin
+            : Math.round(((r.delaySec || 0) / 60) * 10) / 10;
+        const timing =
+          r.liveMin && r.baseMin ? ` · ${r.liveMin}m vs ${r.baseMin}m normal` : '';
+        return `${idx + 1}. ${r.corridorName}: ${r.directionLabel} (+${r.delayPct || 0}% / +${dMin} min${timing})`;
+      });
+      if (googleResult.quietHours) {
+        lines.push('');
+        lines.push('Note: Google Routes quiet hours (12:01 AM - 06:45 AM PKT); showing last active status.');
+      }
+
+      await publishNtfy({
+        title: `Congested Routes Right Now (${activeList.length})`,
+        message: lines.join('\n'),
+        priority: hasSevere ? 4 : 3,
+        tags: ['clipboard', 'traffic_light'],
+      });
+    }
+    console.log(
+      `[ntfy] Sent separate congested-routes-right-now summary (${activeList.length} active).`
+    );
+  }
+
   saveState(prev);
   console.log(
-    `Run complete: ${newlyOrWorsenedCongested.length} separate segment delay alert(s) sent, ${clearedCongestions.length} separate segment cleared alert(s) sent, ${tweetSentCount} @${X_TARGET_USER} tweet(s) sent (active congested segments [${ruleText}]: ${currentlyCongestedAll.length}).`
+    `Run complete: ${newlyOrWorsenedCongested.length} separate segment delay alert(s) sent, ${clearedCongestions.length} separate segment cleared alert(s) sent, ${tweetSentCount} @${X_TARGET_USER} tweet(s) sent (active congested segments [${ruleText}]: ${Object.keys(activeCongestions).length}).`
   );
 }
 
